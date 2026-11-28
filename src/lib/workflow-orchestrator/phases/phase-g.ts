@@ -1,7 +1,14 @@
 /** Phase G — Knowledge Continuity Validation */
 
-import { readFileSync } from "fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "path";
 import { randomBytes, createHash } from "crypto";
+import { fencedWrite } from "../write-fence.js";
+import { ArchitecturePrinciplesRegisterSchema } from "../../architecture-principles/schema.js";
+import { BookDeltaArtifactSchema } from "../../book-delta/schema.js";
+import { computeObjectHash as computeBookDeltaObjectHash } from "../../book-delta/validate.js";
+import { ThesaurusArtifactSchema } from "../../thesaurus/schema.js";
 
 interface ArtifactRef {
 	path?: string;
@@ -44,9 +51,82 @@ interface KnowledgeContinuityResult {
 
 interface PhaseGInput {
 	editionDate: string;
-	thesaurus?: ArtifactRef;
-	"architecture-principles"?: ArtifactRef;
-	"book-delta"?: ArtifactRef;
+	thesaurus?: ArtifactRef | string;
+	"architecture-principles"?: ArtifactRef | string;
+	"book-delta"?: ArtifactRef | string;
+}
+
+function readJsonArtifact(
+	artifact: ArtifactRef | string | undefined,
+): Record<string, unknown> | null {
+	const path = typeof artifact === "string" ? artifact : artifact?.path;
+	if (!path) return null;
+
+	try {
+		const value: unknown = JSON.parse(readFileSync(path, "utf-8"));
+		return typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function hashContent(content: string): string {
+	return `sha256:${createHash("sha256").update(content, "utf-8").digest("hex")}`;
+}
+
+function isValidThesaurusArtifact(
+	artifact: Record<string, unknown>,
+	editionDate: string,
+): boolean {
+	const parsed = ThesaurusArtifactSchema.safeParse(artifact);
+	if (!parsed.success) return false;
+	if (parsed.data.editionDate && parsed.data.editionDate !== editionDate)
+		return false;
+
+	const {
+		contentHash: _contentHash,
+		previousVersionHash: _previousVersionHash,
+		...payload
+	} = artifact;
+	const expectedHash = hashContent(
+		JSON.stringify(payload, Object.keys(payload).sort()),
+	);
+	return parsed.data.contentHash === expectedHash;
+}
+
+function isValidPrinciplesRegister(
+	artifact: Record<string, unknown>,
+	editionDate: string,
+): boolean {
+	const parsed = ArchitecturePrinciplesRegisterSchema.safeParse(artifact);
+	if (!parsed.success) return false;
+	if (parsed.data.editionDate && parsed.data.editionDate !== editionDate)
+		return false;
+
+	const { contentHash: _contentHash, ...payload } = artifact;
+	return (
+		parsed.data.contentHash ===
+		hashContent(JSON.stringify(payload, null, 2))
+	);
+}
+
+async function isValidBookDeltaArtifact(
+	artifact: Record<string, unknown>,
+	editionDate: string,
+): Promise<boolean> {
+	const parsed = BookDeltaArtifactSchema.safeParse(artifact);
+	if (!parsed.success) return false;
+	if (parsed.data.editionDate && parsed.data.editionDate !== editionDate)
+		return false;
+
+	const { contentHash: _contentHash, ...payload } = artifact;
+	return (
+		parsed.data.contentHash === (await computeBookDeltaObjectHash(payload))
+	);
 }
 
 /**
@@ -57,90 +137,77 @@ export async function validateKnowledgeState(input: PhaseGInput): Promise<any> {
 	const editionDate = input.editionDate;
 
 	// Load and validate thesaurus
-	const thesaurusArtifact = input["thesaurus"];
+	const thesaurusArtifact = readJsonArtifact(input["thesaurus"]);
 	let thesaurusResult = {
 		persisted: false,
 		readbackValid: false,
 		entryCount: 0,
 		contentHash: "",
 	};
-	if (thesaurusArtifact?.path) {
-		try {
-			const thesaurus = JSON.parse(
-				readFileSync(thesaurusArtifact.path, "utf-8"),
-			);
-			thesaurusResult = {
-				persisted: true,
-				readbackValid: true,
-				entryCount: thesaurus.entries?.length || 0,
-				contentHash: thesaurus.contentHash || "",
-			};
-		} catch {
-			thesaurusResult = {
-				persisted: false,
-				readbackValid: false,
-				entryCount: 0,
-				contentHash: "",
-			};
-		}
+	if (thesaurusArtifact) {
+		const entries = thesaurusArtifact.entries;
+		thesaurusResult = {
+			persisted: true,
+			readbackValid: isValidThesaurusArtifact(
+				thesaurusArtifact,
+				editionDate,
+			),
+			entryCount: Array.isArray(entries) ? entries.length : 0,
+			contentHash:
+				typeof thesaurusArtifact.contentHash === "string"
+					? thesaurusArtifact.contentHash
+					: "",
+		};
 	}
 
 	// Load and validate architecture principles
-	const archPrinciplesArtifact = input["architecture-principles"];
+	const archPrinciplesArtifact = readJsonArtifact(
+		input["architecture-principles"],
+	);
 	let archPrinciplesResult = {
 		persisted: false,
 		readbackValid: false,
 		principleCount: 0,
 		contentHash: "",
 	};
-	if (archPrinciplesArtifact?.path) {
-		try {
-			const arch = JSON.parse(
-				readFileSync(archPrinciplesArtifact.path, "utf-8"),
-			);
-			archPrinciplesResult = {
-				persisted: true,
-				readbackValid: true,
-				principleCount: arch.principles?.length || 0,
-				contentHash: arch.contentHash || "",
-			};
-		} catch {
-			archPrinciplesResult = {
-				persisted: false,
-				readbackValid: false,
-				principleCount: 0,
-				contentHash: "",
-			};
-		}
+	if (archPrinciplesArtifact) {
+		const principles = archPrinciplesArtifact.principles;
+		archPrinciplesResult = {
+			persisted: true,
+			readbackValid: isValidPrinciplesRegister(
+				archPrinciplesArtifact,
+				editionDate,
+			),
+			principleCount: Array.isArray(principles) ? principles.length : 0,
+			contentHash:
+				typeof archPrinciplesArtifact.contentHash === "string"
+					? archPrinciplesArtifact.contentHash
+					: "",
+		};
 	}
 
 	// Load and validate book delta
-	const bookDeltaArtifact = input["book-delta"];
+	const bookDeltaArtifact = readJsonArtifact(input["book-delta"]);
 	let bookDeltaResult = {
 		persisted: false,
 		readbackValid: false,
 		proposalCount: 0,
 		contentHash: "",
 	};
-	if (bookDeltaArtifact?.path) {
-		try {
-			const bookDelta = JSON.parse(
-				readFileSync(bookDeltaArtifact.path, "utf-8"),
-			);
-			bookDeltaResult = {
-				persisted: true,
-				readbackValid: true,
-				proposalCount: bookDelta.proposals?.length || 0,
-				contentHash: bookDelta.contentHash || "",
-			};
-		} catch {
-			bookDeltaResult = {
-				persisted: false,
-				readbackValid: false,
-				proposalCount: 0,
-				contentHash: "",
-			};
-		}
+	if (bookDeltaArtifact) {
+		const proposals = bookDeltaArtifact.proposals;
+		bookDeltaResult = {
+			persisted: true,
+			readbackValid: await isValidBookDeltaArtifact(
+				bookDeltaArtifact,
+				editionDate,
+			),
+			proposalCount: Array.isArray(proposals) ? proposals.length : 0,
+			contentHash:
+				typeof bookDeltaArtifact.contentHash === "string"
+					? bookDeltaArtifact.contentHash
+					: "",
+		};
 	}
 
 	// Check historical continuity
@@ -179,5 +246,29 @@ export async function validateKnowledgeState(input: PhaseGInput): Promise<any> {
 			.digest("hex")}`,
 	};
 
-	return result;
+	const outputPath = join(
+		"data/quality/knowledge-continuity",
+		`edition_${editionDate}_knowledge-continuity.json`,
+	);
+	await fencedWrite(async () => {
+		mkdirSync(join(outputPath, ".."), { recursive: true });
+		await writeFile(outputPath, JSON.stringify(result, null, 2), "utf-8");
+	});
+	if (!result.overallValid) {
+		throw new Error(
+			`Knowledge continuity validation failed: ${result.historicalContinuity.details}`,
+		);
+	}
+
+	return {
+		...result,
+		outputArtifacts: [
+			{
+				artifactId: "knowledge-continuity-result",
+				path: outputPath,
+				description: "Persisted KnowledgeContinuityResult",
+				required: true,
+			},
+		],
+	};
 }

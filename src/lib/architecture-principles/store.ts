@@ -28,6 +28,7 @@ import {
 } from "./schema.js";
 
 import { generateArchitecturePrinciplesRegisterJsonSchema } from "./schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 // ============================================================================
 // Constants
@@ -148,8 +149,6 @@ export async function writeRegister(
 	register: ArchitecturePrinciplesRegister,
 	options: { previousVersionHash?: string } = {},
 ): Promise<void> {
-	await ensureDirectories();
-
 	// Compute and update content hash first (excluding contentHash field)
 	const { contentHash: _, ...registerWithoutHash } = register;
 	const content = JSON.stringify(registerWithoutHash, null, 2);
@@ -165,21 +164,21 @@ export async function writeRegister(
 		);
 	}
 
-	// Create checkpoint before writing
-	await createCheckpoint(registerWithHash);
+	await fencedWrite(async () => {
+		await ensureDirectories();
+		await createCheckpoint(registerWithHash);
 
-	// Write atomically via temp file
-	const registerFile = getRegisterFilePath();
-	const tempFile = `${registerFile}.tmp.${Date.now()}`;
-	await fs.writeFile(
-		tempFile,
-		JSON.stringify(registerWithHash, null, 2),
-		"utf-8",
-	);
-	await fs.rename(tempFile, registerFile);
+		const registerFile = getRegisterFilePath();
+		const tempFile = `${registerFile}.tmp.${Date.now()}`;
+		await fs.writeFile(
+			tempFile,
+			JSON.stringify(registerWithHash, null, 2),
+			"utf-8",
+		);
+		await fs.rename(tempFile, registerFile);
 
-	// Also write JSON Schema if not present
-	await writeJsonSchema();
+		await writeJsonSchema();
+	});
 }
 
 /** Create a checkpoint for resumable operations */
@@ -238,8 +237,6 @@ export async function writeDelta(delta: {
 		details?: string;
 	}>;
 }): Promise<void> {
-	await ensureDirectories();
-
 	const deltaId = `apd_${crypto.randomBytes(8).toString("hex")}`;
 	const deltaContent = {
 		deltaId,
@@ -262,11 +259,14 @@ export async function writeDelta(delta: {
 		getDeltaDir(),
 		`${delta.editionDate}_${deltaId}.json`,
 	);
-	await fs.writeFile(
-		deltaFile,
-		JSON.stringify(deltaContent, null, 2),
-		"utf-8",
-	);
+	await fencedWrite(async () => {
+		await ensureDirectories();
+		await fs.writeFile(
+			deltaFile,
+			JSON.stringify(deltaContent, null, 2),
+			"utf-8",
+		);
+	});
 }
 
 /** Get the next available principle ID */
@@ -494,11 +494,13 @@ export function computeRegisterStats(
 export async function persistKnowledgeContinuityResult(
 	result: z.infer<typeof PrinciplesKnowledgeContinuityResultSchema>,
 ): Promise<void> {
-	await ensureDirectories();
 	const file = join(resolveDataDir(), "knowledge-continuity-results.jsonl");
 	const line = JSON.stringify({
 		...result,
 		persistedAt: new Date().toISOString(),
 	});
-	await fs.appendFile(file, line + "\n", "utf-8");
+	await fencedWrite(async () => {
+		await ensureDirectories();
+		await fs.appendFile(file, line + "\n", "utf-8");
+	});
 }

@@ -23,6 +23,7 @@ import path from "path";
 import type { CanonicalFactDossier } from "./schema.js";
 import { canonicalPrettyJson, computeDossierContentHash } from "./canonical.js";
 import { validateFactDossier, type ValidationResult } from "./validate.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 export const DEFAULT_FACT_DOSSIER_DIR = "data/fact-dossiers";
 
@@ -68,6 +69,12 @@ export class FactDossierStore {
 	 * and reads the file back to confirm integrity. Identical content is a no-op.
 	 */
 	async save(dossier: CanonicalFactDossier): Promise<SaveResult> {
+		return fencedWrite(() => this.saveWhileOwned(dossier));
+	}
+
+	private async saveWhileOwned(
+		dossier: CanonicalFactDossier,
+	): Promise<SaveResult> {
 		await this.initialize();
 		const filePath = this.filepath(dossier.editionDate);
 

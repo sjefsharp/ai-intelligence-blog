@@ -12,6 +12,7 @@
  */
 
 import crypto from "crypto";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 import {
 	ARCHITECTURE_PRINCIPLES_SCHEMA_VERSION,
@@ -2565,7 +2566,7 @@ export class ArchitecturePrinciplesEngine {
 		markdown += `Architectural principles are distinguished from facts, terminology, policies, and ADRs. `;
 		markdown += `Each established principle has a clear normative rule, rationale, applicability, and testable design consequences.*\n`;
 
-		await fs.writeFile(markdownFile, markdown, "utf-8");
+		await fencedWrite(() => fs.writeFile(markdownFile, markdown, "utf-8"));
 	}
 }
 

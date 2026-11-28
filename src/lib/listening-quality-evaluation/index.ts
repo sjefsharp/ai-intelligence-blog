@@ -207,7 +207,9 @@ export async function evaluateListeningQualityWrapper(
 
 	// Load fact dossier
 	const factDossierArtifact =
-		input["canonical-fact-dossier"] || input.canonicalFactDossier;
+		input["repaired-fact-dossier"] ||
+		input["canonical-fact-dossier"] ||
+		input.canonicalFactDossier;
 	let factDossier: any = {
 		candidates: [],
 		editionDate,
@@ -451,7 +453,9 @@ export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
 
 	// Load fact dossier
 	const factDossierArtifact =
-		input["canonical-fact-dossier"] || input.canonicalFactDossier;
+		input["repaired-fact-dossier"] ||
+		input["canonical-fact-dossier"] ||
+		input.canonicalFactDossier;
 	let factDossier: any = {
 		candidates: [],
 		editionDate,

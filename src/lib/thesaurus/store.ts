@@ -20,6 +20,7 @@ import {
 	ThesaurusArtifactSchema,
 	TerminologyChangeProposalSchema,
 } from "./schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -139,8 +140,6 @@ export async function saveThesaurusArtifact(
 	artifact: ThesaurusArtifact,
 	options: { previousVersionHash?: string } = {},
 ): Promise<void> {
-	await ensureThesaurusDirectories();
-
 	// Compute content hash
 	const {
 		contentHash: _ignored,
@@ -170,8 +169,11 @@ export async function saveThesaurusArtifact(
 	const finalPath = join(THESAURUS_ARTIFACTS_DIR, filename);
 
 	const json = JSON.stringify(artifactWithHash, null, 2);
-	await fs.writeFile(tempPath, json, "utf-8");
-	await fs.rename(tempPath, finalPath);
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(tempPath, json, "utf-8");
+		await fs.rename(tempPath, finalPath);
+	});
 
 	// Verified readback
 	const readback = await fs.readFile(finalPath, "utf-8");
@@ -298,8 +300,6 @@ export function computeThesaurusStats(entries: TerminologyEntry[]) {
 export async function loadChangeProposals(): Promise<
 	TerminologyChangeProposal[]
 > {
-	await ensureThesaurusDirectories();
-
 	try {
 		const files = await fs.readdir(THESAURUS_PROPOSALS_DIR);
 		const proposals: TerminologyChangeProposal[] = [];
@@ -327,8 +327,6 @@ export async function loadChangeProposals(): Promise<
 export async function saveChangeProposal(
 	proposal: TerminologyChangeProposal,
 ): Promise<void> {
-	await ensureThesaurusDirectories();
-
 	const result = TerminologyChangeProposalSchema.safeParse(proposal);
 	if (!result.success) {
 		throw new Error(
@@ -341,8 +339,11 @@ export async function saveChangeProposal(
 	const finalPath = join(THESAURUS_PROPOSALS_DIR, filename);
 
 	const json = JSON.stringify(proposal, null, 2);
-	await fs.writeFile(tempPath, json, "utf-8");
-	await fs.rename(tempPath, finalPath);
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(tempPath, json, "utf-8");
+		await fs.rename(tempPath, finalPath);
+	});
 }
 
 /**
@@ -384,16 +385,17 @@ export async function saveCheckpoint(
 	checkpointId: string,
 	data: unknown,
 ): Promise<void> {
-	await ensureThesaurusDirectories();
-
 	const checkpointPath = join(
 		THESAURUS_CHECKPOINTS_DIR,
 		`${checkpointId}.json`,
 	);
 	const tempPath = `${checkpointPath}.tmp`;
 
-	await fs.writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
-	await fs.rename(tempPath, checkpointPath);
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
+		await fs.rename(tempPath, checkpointPath);
+	});
 }
 
 /**
@@ -835,9 +837,11 @@ export async function writeThesaurusMarkdown(
 	entries: TerminologyEntry[],
 	options: Parameters<typeof generateThesaurusMarkdown>[1] = {},
 ): Promise<void> {
-	await ensureThesaurusDirectories();
 	const markdown = generateThesaurusMarkdown(entries, options);
-	await fs.writeFile(THESAURUS_MARKDOWN_PATH, markdown, "utf-8");
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(THESAURUS_MARKDOWN_PATH, markdown, "utf-8");
+	});
 }
 
 /**

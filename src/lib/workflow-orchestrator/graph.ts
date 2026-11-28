@@ -127,12 +127,12 @@ const ARTIFACTS = {
 	},
 	THESAURUS: {
 		artifactId: "thesaurus",
-		path: "data/thesaurus/thesaurus-artifact.json",
+		path: "data/thesaurus/artifacts/thesart_*.json",
 		description: "Persistent terminology thesaurus",
 	},
 	ARCHITECTURE_PRINCIPLES: {
 		artifactId: "architecture-principles",
-		path: "data/architecture-principles/apr-artifact.json",
+		path: "data/architecture-principles/architecture-principles.json",
 		description: "Persistent architecture principles register",
 	},
 	BOOK_DELTA: {
@@ -319,12 +319,12 @@ const A03_VALIDATE_KNOWLEDGE_REGISTERS: StageDefinitionInput = {
 	phase: "PHASE_A_EDITION_INIT",
 	dependencies: [{ stageId: stageId("a01_resolve_edition"), required: true }],
 	inputContract: {
-		requiredArtifacts: [
+		requiredArtifacts: [],
+		optionalArtifacts: [
 			artifactRef("THESAURUS"),
 			artifactRef("ARCHITECTURE_PRINCIPLES"),
 			artifactRef("BOOK_DELTA"),
 		],
-		optionalArtifacts: [],
 		configurationRefs: [],
 		environmentVars: [],
 	},
@@ -428,8 +428,8 @@ const A05_ACQUIRE_LOCK: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "workflow-lock",
-				path: "data/locks/{edition}.lock",
-				description: "WorkflowLock with acquired state",
+				path: "data/locks/{edition}.lock.owner-{lockId}.json",
+				description: "Immutable WorkflowLock acquisition snapshot",
 				required: true,
 			},
 		],
@@ -1292,6 +1292,7 @@ const D02_VALIDATE_SELECTION_COMPLETENESS: StageDefinitionInput = {
 	phase: "PHASE_D_EDITORIAL_DECISION",
 	dependencies: [
 		{ stageId: stageId("d01_editorial_selection"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -1300,7 +1301,7 @@ const D02_VALIDATE_SELECTION_COMPLETENESS: StageDefinitionInput = {
 				path: "data/editorial-selection/{edition}_*.json",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 		],
@@ -1321,7 +1322,7 @@ const D02_VALIDATE_SELECTION_COMPLETENESS: StageDefinitionInput = {
 		modifiesState: false,
 		emitsEvents: ["SELECTION_VALIDATED"],
 	},
-	inputSchema: "EditorialSelectionManifest + CanonicalFactDossier",
+	inputSchema: "EditorialSelectionManifest + RepairedCanonicalFactDossier",
 	outputSchema: "SelectionValidationResult",
 	sideEffects: ["READ_ONLY"],
 	retryPolicy: { ...DEFAULT_RETRY, maxAttempts: 1 },
@@ -1426,11 +1427,13 @@ const E01_GENERATE_NL_NEWSLETTER: StageDefinitionInput = {
 			stageId: stageId("d03_resolve_editorial_dependencies"),
 			required: true,
 		},
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{ stageId: stageId("c05_historical_regression"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -1496,11 +1499,13 @@ const E02_GENERATE_NL_LISTENING: StageDefinitionInput = {
 			stageId: stageId("d03_resolve_editorial_dependencies"),
 			required: true,
 		},
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{ stageId: stageId("c05_historical_regression"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -1573,11 +1578,13 @@ const E02b_GENERATE_RESEARCH_AUDIT: StageDefinitionInput = {
 			stageId: stageId("d03_resolve_editorial_dependencies"),
 			required: true,
 		},
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{ stageId: stageId("c05_historical_regression"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -1661,11 +1668,16 @@ const E03_GENERATE_EN_ARTICLES: StageDefinitionInput = {
 		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
 		{ stageId: stageId("e02_generate_nl_listening"), required: true },
 		{ stageId: stageId("e02b_generate_research_audit"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -1685,13 +1697,13 @@ const E03_GENERATE_EN_ARTICLES: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "english-articles",
-				path: "editions/edition_{edition}/derivatives/english-articles/*.md",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md",
 				description: "English readable article derivatives",
 				required: true,
 			},
 			{
 				artifactId: "english-articles-meta",
-				path: "editions/edition_{edition}/derivatives/english-articles/*.meta.json",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md.meta.json",
 				description: "PublicationMetadata for each article",
 				required: true,
 			},
@@ -1737,11 +1749,16 @@ const E04_GENERATE_EN_LISTENING: StageDefinitionInput = {
 	dependencies: [
 		{ stageId: stageId("e02_generate_nl_listening"), required: true },
 		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -1761,13 +1778,13 @@ const E04_GENERATE_EN_LISTENING: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "english-listening",
-				path: "editions/edition_{edition}/derivatives/english-listening/*.md",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md",
 				description: "English listening narrative derivatives",
 				required: true,
 			},
 			{
 				artifactId: "english-listening-meta",
-				path: "editions/edition_{edition}/derivatives/english-listening/*.meta.json",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md.meta.json",
 				description: "PublicationMetadata for each listening piece",
 				required: true,
 			},
@@ -1813,6 +1830,11 @@ const E05_GENERATE_VISUALS: StageDefinitionInput = {
 	dependencies: [
 		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
 		{ stageId: stageId("e02_generate_nl_listening"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -1821,7 +1843,7 @@ const E05_GENERATE_VISUALS: StageDefinitionInput = {
 				path: "data/editorial-selection/{edition}_resolved_*.json",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 		],
@@ -1889,6 +1911,7 @@ const E06_VALIDATE_PUBLICATION_ARTIFACTS: StageDefinitionInput = {
 	dependencies: [
 		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
 		{ stageId: stageId("e02_generate_nl_listening"), required: true },
+		{ stageId: stageId("e02b_generate_research_audit"), required: true },
 		{ stageId: stageId("e03_generate_en_articles"), required: true },
 		{ stageId: stageId("e04_generate_en_listening"), required: true },
 		{ stageId: stageId("e05_generate_visuals"), required: false },
@@ -1977,6 +2000,11 @@ const F01_Q1Q10_EVALUATION: StageDefinitionInput = {
 			stageId: stageId("e06_validate_publication_artifacts"),
 			required: true,
 		},
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -1985,7 +2013,7 @@ const F01_Q1Q10_EVALUATION: StageDefinitionInput = {
 				path: "editions/edition_{edition}/canonical/AI Daily Intelligence — {edition}.md",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -2052,6 +2080,12 @@ const F02_AUDIO_AG_EVALUATION: StageDefinitionInput = {
 	phase: "PHASE_F_QUALITY_ASSURANCE",
 	dependencies: [
 		{ stageId: stageId("f01_q1q10_evaluation"), required: true },
+		{ stageId: stageId("e02_generate_nl_listening"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -2064,7 +2098,7 @@ const F02_AUDIO_AG_EVALUATION: StageDefinitionInput = {
 				path: "data/quality/q1q10/{edition}_*.json",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -2135,6 +2169,12 @@ const F03_READABLE_QUALITY_EVALUATION: StageDefinitionInput = {
 			stageId: stageId("e06_validate_publication_artifacts"),
 			required: true,
 		},
+		{ stageId: stageId("e02b_generate_research_audit"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -2147,7 +2187,7 @@ const F03_READABLE_QUALITY_EVALUATION: StageDefinitionInput = {
 				path: "editions/edition_{edition}/canonical/research-audit.md",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -2212,6 +2252,7 @@ const F04_VISUALIZATION_ACCESSIBILITY: StageDefinitionInput = {
 			stageId: stageId("e06_validate_publication_artifacts"),
 			required: true,
 		},
+		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -2274,6 +2315,14 @@ const F05_BOUNDED_REPAIRS: StageDefinitionInput = {
 		{ stageId: stageId("f02_audio_ag_evaluation"), required: true },
 		{ stageId: stageId("f03_readable_quality_evaluation"), required: true },
 		{ stageId: stageId("f04_visualization_accessibility"), required: true },
+		{ stageId: stageId("e02_generate_nl_listening"), required: true },
+		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
+		{ stageId: stageId("e02b_generate_research_audit"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -2302,7 +2351,7 @@ const F05_BOUNDED_REPAIRS: StageDefinitionInput = {
 				path: "editions/edition_{edition}/canonical/research-audit.md",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -2404,10 +2453,6 @@ const G01_THESAURUS_EVALUATION: StageDefinitionInput = {
 				artifactId: "resolved-editorial-manifest",
 				path: "data/editorial-selection/{edition}_resolved_*.json",
 			},
-			{
-				artifactId: "thesaurus",
-				path: "data/thesaurus/thesaurus-artifact.json",
-			},
 		],
 		optionalArtifacts: [],
 		configurationRefs: ["terminology-criteria", "auto-promotion-rules"],
@@ -2417,14 +2462,14 @@ const G01_THESAURUS_EVALUATION: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "thesaurus",
-				path: "data/thesaurus/thesaurus-artifact.json",
+				path: "data/thesaurus/artifacts/thesart_*.json",
 				description:
 					"Updated ThesaurusArtifact with new/verified entries",
 				required: true,
 			},
 			{
 				artifactId: "thesaurus-evaluation",
-				path: "data/thesaurus/evaluations/{edition}_*.json",
+				path: "data/thesaurus/evaluations/edition_{edition}_*.json",
 				description: "ThesaurusEvaluationResult",
 				required: true,
 			},
@@ -2433,7 +2478,8 @@ const G01_THESAURUS_EVALUATION: StageDefinitionInput = {
 		modifiesState: true,
 		emitsEvents: ["THESAURUS_EVALUATED"],
 	},
-	inputSchema: "CanonicalFactDossier + EditorialManifest + ThesaurusArtifact",
+	inputSchema:
+		"CanonicalFactDossier + EditorialManifest; persistent thesaurus is store-managed",
 	outputSchema: "ThesaurusArtifact + EvaluationResult",
 	sideEffects: ["WRITE_LOCAL", "INFERENCE_CALL"],
 	retryPolicy: DEFAULT_RETRY,
@@ -2486,10 +2532,6 @@ const G02_ARCHITECTURE_PRINCIPLES_EVALUATION: StageDefinitionInput = {
 				artifactId: "resolved-editorial-manifest",
 				path: "data/editorial-selection/{edition}_resolved_*.json",
 			},
-			{
-				artifactId: "architecture-principles",
-				path: "data/architecture-principles/apr-artifact.json",
-			},
 		],
 		optionalArtifacts: [],
 		configurationRefs: ["principle-criteria", "evidence-requirements"],
@@ -2499,13 +2541,13 @@ const G02_ARCHITECTURE_PRINCIPLES_EVALUATION: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "architecture-principles",
-				path: "data/architecture-principles/apr-artifact.json",
+				path: "data/architecture-principles/architecture-principles.json",
 				description: "Updated ArchitecturePrinciplesRegister",
 				required: true,
 			},
 			{
 				artifactId: "principles-evaluation",
-				path: "data/architecture-principles/evaluations/{edition}_*.json",
+				path: "data/architecture-principles/evaluations/edition_{edition}_*.json",
 				description: "PrinciplesEvaluationResult",
 				required: true,
 			},
@@ -2515,7 +2557,7 @@ const G02_ARCHITECTURE_PRINCIPLES_EVALUATION: StageDefinitionInput = {
 		emitsEvents: ["PRINCIPLES_EVALUATED"],
 	},
 	inputSchema:
-		"CanonicalFactDossier + EditorialManifest + ArchitecturePrinciplesRegister",
+		"CanonicalFactDossier + EditorialManifest; principles register is store-managed",
 	outputSchema: "ArchitecturePrinciplesRegister + EvaluationResult",
 	sideEffects: ["WRITE_LOCAL", "INFERENCE_CALL"],
 	retryPolicy: DEFAULT_RETRY,
@@ -2578,21 +2620,21 @@ const G03_BOOK_DELTA_EVALUATION: StageDefinitionInput = {
 				artifactId: "resolved-editorial-manifest",
 				path: "data/editorial-selection/{edition}_resolved_*.json",
 			},
+		],
+		optionalArtifacts: [
 			{
 				artifactId: "thesaurus",
-				path: "data/thesaurus/thesaurus-artifact.json",
+				path: "data/thesaurus/artifacts/thesart_*.json",
 			},
 			{
 				artifactId: "architecture-principles",
-				path: "data/architecture-principles/apr-artifact.json",
+				path: "data/architecture-principles/architecture-principles.json",
 			},
 			{
 				artifactId: "book-delta",
 				path: "data/book-delta/{edition}/book-delta-artifact.json",
-				required: true,
 			},
 		],
-		optionalArtifacts: [],
 		configurationRefs: ["book-delta-criteria", "target-documents"],
 		environmentVars: ["OPENROUTER_API_KEY"],
 	},
@@ -2672,11 +2714,11 @@ const G04_VALIDATE_KNOWLEDGE_STATE: StageDefinitionInput = {
 		requiredArtifacts: [
 			{
 				artifactId: "thesaurus",
-				path: "data/thesaurus/thesaurus-artifact.json",
+				path: "data/thesaurus/artifacts/thesart_*.json",
 			},
 			{
 				artifactId: "architecture-principles",
-				path: "data/architecture-principles/apr-artifact.json",
+				path: "data/architecture-principles/architecture-principles.json",
 			},
 			{
 				artifactId: "book-delta",
@@ -2686,11 +2728,11 @@ const G04_VALIDATE_KNOWLEDGE_STATE: StageDefinitionInput = {
 		optionalArtifacts: [
 			{
 				artifactId: "thesaurus-evaluation",
-				path: "data/thesaurus/evaluations/{edition}_*.json",
+				path: "data/thesaurus/evaluations/edition_{edition}_*.json",
 			},
 			{
 				artifactId: "principles-evaluation",
-				path: "data/architecture-principles/evaluations/{edition}_*.json",
+				path: "data/architecture-principles/evaluations/edition_{edition}_*.json",
 			},
 			{
 				artifactId: "book-delta-evaluation",
@@ -2704,20 +2746,20 @@ const G04_VALIDATE_KNOWLEDGE_STATE: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "knowledge-continuity-result",
-				path: "memory://knowledge-continuity-result",
+				path: "data/quality/knowledge-continuity/edition_{edition}_*.json",
 				description:
-					"KnowledgeContinuityGateResult with PASS/FAIL/UNVERIFIED/NOT_ASSESSABLE",
+					"Persisted KnowledgeContinuityGateResult with PASS/FAIL/UNVERIFIED/NOT_ASSESSABLE",
 				required: true,
 			},
 		],
-		sideEffects: ["READ_ONLY"],
-		modifiesState: false,
+		sideEffects: ["WRITE_LOCAL"],
+		modifiesState: true,
 		emitsEvents: ["KNOWLEDGE_CONTINUITY_VALIDATED"],
 	},
 	inputSchema:
 		"ThesaurusArtifact + ArchitecturePrinciplesRegister + BookDeltaArtifact",
 	outputSchema: "KnowledgeContinuityResult",
-	sideEffects: ["READ_ONLY"],
+	sideEffects: ["WRITE_LOCAL"],
 	retryPolicy: { ...DEFAULT_RETRY, maxAttempts: 1 },
 	executionBudget: { ...DEFAULT_BUDGET, timeoutMs: 30000 },
 	checkpointPolicy: { ...DEFAULT_CHECKPOINT, enabled: false },
@@ -2752,6 +2794,18 @@ const H01_ASSEMBLE_CANONICAL_DOCUMENTS: StageDefinitionInput = {
 			stageId: stageId("e06_validate_publication_artifacts"),
 			required: true,
 		},
+		{ stageId: stageId("e01_generate_nl_newsletter"), required: true },
+		{ stageId: stageId("e02_generate_nl_listening"), required: true },
+		{ stageId: stageId("e02b_generate_research_audit"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{ stageId: stageId("c05_historical_regression"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
+		{ stageId: stageId("f01_q1q10_evaluation"), required: true },
+		{ stageId: stageId("f02_audio_ag_evaluation"), required: true },
+		{ stageId: stageId("f03_readable_quality_evaluation"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -2768,7 +2822,7 @@ const H01_ASSEMBLE_CANONICAL_DOCUMENTS: StageDefinitionInput = {
 				path: "editions/edition_{edition}/canonical/research-audit.md",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
 			},
 			{
@@ -2797,7 +2851,7 @@ const H01_ASSEMBLE_CANONICAL_DOCUMENTS: StageDefinitionInput = {
 			},
 			{
 				artifactId: "knowledge-continuity-result",
-				path: "memory://knowledge-continuity-result",
+				path: "data/quality/knowledge-continuity/edition_{edition}_*.json",
 			},
 		],
 		optionalArtifacts: [],
@@ -2828,10 +2882,18 @@ const H01_ASSEMBLE_CANONICAL_DOCUMENTS: StageDefinitionInput = {
 				required: true,
 			},
 			{
-				artifactId: "canonical-metadata",
-				path: "editions/edition_{edition}/canonical/*.meta.json",
-				description:
-					"Updated PublicationMetadata with VALIDATED status",
+				artifactId: "final-newsletter-metadata",
+				path: "editions/edition_{edition}/canonical/publication.md.meta.json",
+				required: true,
+			},
+			{
+				artifactId: "final-listening-nl-metadata",
+				path: "editions/edition_{edition}/canonical/AI Daily Intelligence — {edition}.md.meta.json",
+				required: true,
+			},
+			{
+				artifactId: "final-research-audit-metadata",
+				path: "editions/edition_{edition}/canonical/research-audit.md.meta.json",
 				required: true,
 			},
 		],
@@ -2878,27 +2940,43 @@ const H02_ASSEMBLE_WEBSITE_DERIVATIVES: StageDefinitionInput = {
 		requiredArtifacts: [
 			{
 				artifactId: "english-articles",
-				path: "editions/edition_{edition}/derivatives/english-articles/",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md",
+			},
+			{
+				artifactId: "english-articles-meta",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md.meta.json",
 			},
 			{
 				artifactId: "english-listening",
-				path: "editions/edition_{edition}/derivatives/english-listening/",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md",
 			},
 			{
-				artifactId: "daily-index-md",
-				path: "editions/edition_{edition}/index.md",
+				artifactId: "english-listening-meta",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md.meta.json",
 			},
 			{
 				artifactId: "final-newsletter",
 				path: "editions/edition_{edition}/canonical/publication.md",
 			},
 			{
+				artifactId: "final-newsletter-metadata",
+				path: "editions/edition_{edition}/canonical/publication.md.meta.json",
+			},
+			{
 				artifactId: "final-listening-nl",
 				path: "editions/edition_{edition}/canonical/AI Daily Intelligence — {edition}.md",
 			},
 			{
+				artifactId: "final-listening-nl-metadata",
+				path: "editions/edition_{edition}/canonical/AI Daily Intelligence — {edition}.md.meta.json",
+			},
+			{
 				artifactId: "final-research-audit",
 				path: "editions/edition_{edition}/canonical/research-audit.md",
+			},
+			{
+				artifactId: "final-research-audit-metadata",
+				path: "editions/edition_{edition}/canonical/research-audit.md.meta.json",
 			},
 		],
 		optionalArtifacts: [
@@ -2914,14 +2992,24 @@ const H02_ASSEMBLE_WEBSITE_DERIVATIVES: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "final-english-articles",
-				path: "editions/edition_{edition}/derivatives/english-articles/",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md",
 				description: "Final English articles with VALIDATED status",
 				required: true,
 			},
 			{
+				artifactId: "final-english-articles-metadata",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md.meta.json",
+				required: true,
+			},
+			{
 				artifactId: "final-english-listening",
-				path: "editions/edition_{edition}/derivatives/english-listening/",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md",
 				description: "Final English listening with VALIDATED status",
+				required: true,
+			},
+			{
+				artifactId: "final-english-listening-metadata",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md.meta.json",
 				required: true,
 			},
 			{
@@ -2931,9 +3019,8 @@ const H02_ASSEMBLE_WEBSITE_DERIVATIVES: StageDefinitionInput = {
 				required: true,
 			},
 			{
-				artifactId: "derivative-metadata",
-				path: "editions/edition_{edition}/derivatives/*.meta.json",
-				description: "Updated PublicationMetadata for derivatives",
+				artifactId: "final-daily-index-metadata",
+				path: "editions/edition_{edition}/index.md.meta.json",
 				required: true,
 			},
 		],
@@ -2969,6 +3056,25 @@ const H03_AGGREGATE_EVIDENCE: StageDefinitionInput = {
 		"Compile complete evidence package linking source → retrieval → candidate → classification → verification → dossier → selection → publication → evaluation → acceptance inputs",
 	phase: "PHASE_H_PUBLICATION_PREP",
 	dependencies: [
+		{ stageId: stageId("a04_init_execution_manifest"), required: true },
+		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{ stageId: stageId("c05_historical_regression"), required: true },
+		{ stageId: stageId("d01_editorial_selection"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
+		{ stageId: stageId("f01_q1q10_evaluation"), required: true },
+		{ stageId: stageId("f02_audio_ag_evaluation"), required: true },
+		{ stageId: stageId("f03_readable_quality_evaluation"), required: true },
+		{ stageId: stageId("g01_thesaurus_evaluation"), required: true },
+		{
+			stageId: stageId("g02_architecture_principles_evaluation"),
+			required: true,
+		},
+		{ stageId: stageId("g03_book_delta_evaluation"), required: true },
+		{ stageId: stageId("g04_validate_knowledge_state"), required: true },
 		{
 			stageId: stageId("h01_assemble_canonical_documents"),
 			required: true,
@@ -2977,16 +3083,29 @@ const H03_AGGREGATE_EVIDENCE: StageDefinitionInput = {
 			stageId: stageId("h02_assemble_website_derivatives"),
 			required: true,
 		},
+		{
+			stageId: stageId("f04_visualization_accessibility"),
+			required: false,
+		},
+		{ stageId: stageId("f05_bounded_repairs"), required: false },
 	],
 	inputContract: {
 		requiredArtifacts: [
+			{
+				artifactId: "complete-discovery-ledger",
+				path: "data/discovery-ledger/{edition}_complete_*.json",
+			},
 			{
 				artifactId: "execution-manifest",
 				path: "data/execution-manifests/{edition}_*.json",
 			},
 			{
-				artifactId: "canonical-fact-dossier",
+				artifactId: "repaired-fact-dossier",
 				path: "data/fact-dossiers/edition_{edition}.json",
+			},
+			{
+				artifactId: "editorial-selection-manifest",
+				path: "data/editorial-selection/{edition}_*.json",
 			},
 			{
 				artifactId: "resolved-editorial-manifest",
@@ -3014,15 +3133,15 @@ const H03_AGGREGATE_EVIDENCE: StageDefinitionInput = {
 			},
 			{
 				artifactId: "knowledge-continuity-result",
-				path: "memory://knowledge-continuity-result",
+				path: "data/quality/knowledge-continuity/edition_{edition}_*.json",
 			},
 			{
 				artifactId: "thesaurus-evaluation",
-				path: "data/thesaurus/evaluations/{edition}_*.json",
+				path: "data/thesaurus/evaluations/edition_{edition}_*.json",
 			},
 			{
 				artifactId: "principles-evaluation",
-				path: "data/architecture-principles/evaluations/{edition}_*.json",
+				path: "data/architecture-principles/evaluations/edition_{edition}_*.json",
 			},
 			{
 				artifactId: "book-delta-evaluation",
@@ -3046,7 +3165,7 @@ const H03_AGGREGATE_EVIDENCE: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "evidence-package",
-				path: "data/evidence-packages/{edition}_*.json",
+				path: "data/evidence-packages/edition_{edition}_*.json",
 				description: "Complete traceability evidence package",
 				required: true,
 			},
@@ -3084,6 +3203,14 @@ const H04_PRODUCE_COMPLETION_REPORT: StageDefinitionInput = {
 	dependencies: [
 		{ stageId: stageId("h03_aggregate_evidence"), required: true },
 		{ stageId: stageId("a04_init_execution_manifest"), required: true },
+		{
+			stageId: stageId("h01_assemble_canonical_documents"),
+			required: true,
+		},
+		{
+			stageId: stageId("h02_assemble_website_derivatives"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -3093,7 +3220,7 @@ const H04_PRODUCE_COMPLETION_REPORT: StageDefinitionInput = {
 			},
 			{
 				artifactId: "evidence-package",
-				path: "data/evidence-packages/{edition}_*.json",
+				path: "data/evidence-packages/edition_{edition}_*.json",
 			},
 			{
 				artifactId: "final-newsletter",
@@ -3169,9 +3296,7 @@ const H05_RELEASE_LOCK: StageDefinitionInput = {
 		{ stageId: stageId("a05_acquire_lock"), required: true },
 	],
 	inputContract: {
-		requiredArtifacts: [
-			{ artifactId: "workflow-lock", path: "data/locks/{edition}.lock" },
-		],
+		requiredArtifacts: [],
 		optionalArtifacts: [],
 		configurationRefs: [],
 		environmentVars: [],
@@ -3189,7 +3314,7 @@ const H05_RELEASE_LOCK: StageDefinitionInput = {
 		modifiesState: true,
 		emitsEvents: ["LOCK_RELEASED"],
 	},
-	inputSchema: "WorkflowLock",
+	inputSchema: "EditionContext + lock-release callback",
 	outputSchema: "WorkflowLock",
 	sideEffects: ["WRITE_LOCAL"],
 	retryPolicy: { ...DEFAULT_RETRY, maxAttempts: 3 },

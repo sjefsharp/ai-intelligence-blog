@@ -202,6 +202,166 @@ describe("Discovery Ledger — Core Functionality", () => {
 			expect(entry.anomalies).toEqual([]);
 		});
 
+		it("does not persist an execution after its workflow lock is replaced", async () => {
+			const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+			const { tmpdir } = await import("node:os");
+			const { join } = await import("node:path");
+			const { claimEditionLock, withOwnedEditionLock } =
+				await import("../workflow-orchestrator/edition-lock.js");
+			const { runWithEditionWriteFence } =
+				await import("../workflow-orchestrator/write-fence.js");
+			const originalWorkingDirectory = process.cwd();
+			const testRoot = await mkdtemp(
+				join(tmpdir(), "discovery-ledger-write-fence-"),
+			);
+
+			try {
+				process.chdir(testRoot);
+				const editionDate = "2024-11-10";
+				const editionId = `edition_${editionDate}`;
+				const owner = await claimEditionLock(editionId, false);
+				const ledgerDir = join(
+					testRoot,
+					"data/discovery-ledger",
+					editionId,
+				);
+				const testLedger = createDiscoveryLedger({ ledgerDir });
+				const persistEntry = Reflect.get(
+					testLedger,
+					"persistEntry",
+				) as (entry: unknown) => Promise<void>;
+				let signalPersistStarted!: () => void;
+				let allowPersist!: () => void;
+				const persistStarted = new Promise<void>((resolve) => {
+					signalPersistStarted = resolve;
+				});
+				const persistPermission = new Promise<void>((resolve) => {
+					allowPersist = resolve;
+				});
+				Object.defineProperty(testLedger, "persistEntry", {
+					value: async (entry: unknown) => {
+						signalPersistStarted();
+						await persistPermission;
+						return persistEntry.call(testLedger, entry);
+					},
+				});
+
+				const staleExecution = runWithEditionWriteFence(
+					(publish) => withOwnedEditionLock(owner, publish),
+					async () => {
+						await testLedger.startExecution(editionDate, [1], []);
+						return testLedger.completeExecution();
+					},
+				);
+
+				await persistStarted;
+				await claimEditionLock(editionId, true);
+				allowPersist();
+
+				await expect(staleExecution).rejects.toThrow(
+					"CONCURRENT_EXECUTION",
+				);
+				await expect(readdir(ledgerDir)).rejects.toMatchObject({
+					code: "ENOENT",
+				});
+			} finally {
+				process.chdir(originalWorkingDirectory);
+				await rm(testRoot, { recursive: true, force: true });
+			}
+		});
+
+		it("does not prune history after its workflow lock is replaced", async () => {
+			const { mkdtemp, mkdir, readFile, rm, writeFile } =
+				await import("node:fs/promises");
+			const { tmpdir } = await import("node:os");
+			const { join } = await import("node:path");
+			const { claimEditionLock, withOwnedEditionLock } =
+				await import("../workflow-orchestrator/edition-lock.js");
+			const { runWithEditionWriteFence } =
+				await import("../workflow-orchestrator/write-fence.js");
+			const originalWorkingDirectory = process.cwd();
+			const testRoot = await mkdtemp(
+				join(tmpdir(), "discovery-ledger-prune-fence-"),
+			);
+
+			try {
+				process.chdir(testRoot);
+				const editionDate = "2099-01-04";
+				const editionId = `edition_${editionDate}`;
+				const owner = await claimEditionLock(editionId, false);
+				const ledgerDir = join(
+					testRoot,
+					"data/discovery-ledger",
+					editionId,
+				);
+				const previousFile = "2099-01-03_previous.json";
+				await mkdir(ledgerDir, { recursive: true });
+				await writeFile(
+					join(ledgerDir, previousFile),
+					"invalid ledger JSON",
+				);
+
+				const testLedger = createDiscoveryLedger({
+					ledgerDir,
+					historyRetentionDays: 36500,
+					maxHistoryFiles: 1,
+				});
+				const pruneHistory = Reflect.get(
+					testLedger,
+					"pruneHistory",
+				) as () => Promise<void>;
+				let signalPruneStarted!: () => void;
+				let allowPrune!: () => void;
+				const pruneStarted = new Promise<void>((resolve) => {
+					signalPruneStarted = resolve;
+				});
+				const prunePermission = new Promise<void>((resolve) => {
+					allowPrune = resolve;
+				});
+				Object.defineProperty(testLedger, "pruneHistory", {
+					value: async () => {
+						signalPruneStarted();
+						await prunePermission;
+						return pruneHistory.call(testLedger);
+					},
+				});
+
+				const staleExecution = runWithEditionWriteFence(
+					(publish) => withOwnedEditionLock(owner, publish),
+					async () => {
+						await testLedger.startExecution(editionDate, [1], []);
+						return testLedger.completeExecution();
+					},
+				);
+
+				await pruneStarted;
+				await claimEditionLock(editionId, true);
+				allowPrune();
+
+				const [executionResult] = await Promise.allSettled([
+					staleExecution,
+				]);
+				const previousFileResult = await readFile(
+					join(ledgerDir, previousFile),
+					"utf-8",
+				).then(
+					() => "fulfilled",
+					() => "rejected",
+				);
+
+				expect({
+					execution: executionResult.status,
+					previousFile: previousFileResult,
+				}).toEqual({
+					execution: "rejected",
+					previousFile: "fulfilled",
+				});
+			} finally {
+				process.chdir(originalWorkingDirectory);
+				await rm(testRoot, { recursive: true, force: true });
+			}
+		});
+
 		it("records NOT_CHECKED for sources not scheduled", async () => {
 			const editionDate = "2024-11-10";
 			const execution = await ledger.startExecution(

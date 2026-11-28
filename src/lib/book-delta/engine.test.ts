@@ -15,13 +15,14 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -39,6 +40,7 @@ import {
 } from "./schema.js";
 import {
 	checkBookDeltaArtifactsExist,
+	getEvaluationResultPath,
 	persistBookDeltaProposal,
 	readAllProposalsAcrossEditions,
 	readBookDeltaArtifact,
@@ -47,6 +49,26 @@ import {
 } from "./store.js";
 import { renderBookDeltaAuditSection } from "./audit-renderer.js";
 import { loadKnowledgeContinuityEvidence } from "../publication-acceptance/knowledge-continuity-evidence.js";
+import {
+	computeContentHash,
+	generateArtifactId,
+} from "../publication/metadata.js";
+import {
+	getListeningNarrativePath,
+	getNewsletterPath,
+	getResearchAuditPath,
+} from "../publication/paths.js";
+import {
+	PUBLICATION_SCHEMA_VERSION,
+	PublicationMetadataSchema,
+} from "../publication/schema.js";
+import { getStageById } from "../workflow-orchestrator/graph.js";
+import { WorkflowOrchestrator } from "../workflow-orchestrator/engine.js";
+import {
+	ArtifactRefSchema,
+	CliOptionsSchema,
+	type EditionContext,
+} from "../workflow-orchestrator/schema.js";
 
 const MODULE_DIR = fileURLToPath(new URL(".", import.meta.url));
 const PROJECT_ROOT = join(MODULE_DIR, "..", "..", "..");
@@ -263,6 +285,20 @@ describe("Book Delta engine — proposal creation and persistence", () => {
 			(r) => r.rule === "approval-boundary",
 		);
 		expect(rule?.passed).toBe(true);
+	});
+
+	it("rejects a persisted evaluation from a different edition at the requested path", async () => {
+		await makeEngine(makeDossier([])).run();
+		const evaluation = await readBookDeltaEvaluationResult(EDITION_DATE);
+		writeFileSync(
+			getEvaluationResultPath(EDITION_DATE),
+			JSON.stringify({ ...evaluation, editionId: "edition_2025-01-16" }),
+		);
+		await expect(
+			readBookDeltaEvaluationResult(EDITION_DATE),
+		).rejects.toThrow(
+			"Book Delta evaluation does not match edition 2025-01-15",
+		);
 	});
 
 	it("consults the thesaurus without raising a ReferenceError and records the claim reference", async () => {
@@ -547,6 +583,540 @@ describe("Book Delta engine — failure states", () => {
 // ============================================================================
 
 describe("Book Delta engine — knowledge continuity evidence", () => {
+	it("records the persisted Book Delta evaluation in the audit during H01 assembly", async () => {
+		const dossier = makeDossier([]);
+		await makeEngine(dossier).run();
+		const originalCwd = process.cwd();
+		let workflow: WorkflowOrchestrator | undefined;
+		try {
+			process.chdir(tempDir);
+			const dossierPath = `data/fact-dossiers/edition_${EDITION_DATE}.json`;
+			mkdirSync(dirname(dossierPath), { recursive: true });
+			writeFileSync(dossierPath, JSON.stringify(dossier));
+			const auditPath = getResearchAuditPath(EDITION_DATE);
+			mkdirSync(dirname(auditPath), { recursive: true });
+			const docs = [
+				[
+					getNewsletterPath(EDITION_DATE),
+					"newsletter",
+					"# Synthetic newsletter\n",
+				],
+				[
+					getListeningNarrativePath(EDITION_DATE),
+					"listening-narrative",
+					"# Synthetic listening narrative\n",
+				],
+				[
+					auditPath,
+					"research-audit",
+					[
+						"# Synthetic audit",
+						"",
+						...renderBookDeltaAuditSection(EDITION_DATE, null),
+					].join("\n"),
+				],
+			] as const;
+			for (const [path, contentType, content] of docs) {
+				writeFileSync(path, content);
+				writeFileSync(
+					`${path}.meta.json`,
+					JSON.stringify(
+						PublicationMetadataSchema.parse({
+							artifactId: generateArtifactId(),
+							editionId: `edition_${EDITION_DATE}`,
+							editionDate: EDITION_DATE,
+							contentType,
+							canonicalFilename: basename(path),
+							language: "nl",
+							title: "Synthetic fixture",
+							description: "Test data only",
+							publicationTimestamp: `${EDITION_DATE}T05:00:00Z`,
+							lifecycleStatus: "DRAFT",
+							validationStatus: "pending",
+							sourceReferences: [],
+							claimReferences: [],
+							topics: [],
+							organizations: [],
+							validationResults: [],
+							relatedVariants: [],
+							schemaVersion: PUBLICATION_SCHEMA_VERSION,
+						}),
+					),
+				);
+			}
+			const initialAudit = readFileSync(auditPath);
+			const load = () =>
+				loadKnowledgeContinuityEvidence(EDITION_DATE, {
+					dataRoot: tempDir,
+				});
+			expect(load()?.result.bookDeltaResultsRecorded).toBe(false);
+			const stage = getStageById("wfs_h01_assemble_canonical_documents");
+			if (!stage) throw new Error("H01 is not registered");
+			workflow = new WorkflowOrchestrator(
+				CliOptionsSchema.parse({ mode: "EXECUTE", outputDir: tempDir }),
+			);
+			const editionId = `edition_${EDITION_DATE}`;
+			const editionContext: EditionContext = {
+				editionId,
+				editionDate: EDITION_DATE,
+				timezone: "Europe/Amsterdam",
+				reportingWindow: {
+					start: "2025-01-14T05:00:00+01:00",
+					end: "2025-01-15T05:00:00+01:00",
+					startZoned: "2025-01-14T05:00:00+01:00[Europe/Amsterdam]",
+					endZoned: "2025-01-15T05:00:00+01:00[Europe/Amsterdam]",
+					durationHours: 24,
+				},
+				windowResolvedAt: "2025-01-15T04:00:00Z",
+			};
+			await workflow.acquireLock(editionContext);
+			const manifest = await workflow.createManifest(editionContext);
+			// This isolated stage test does not execute the upstream stages.
+			for (const dependency of stage.dependencies.filter(
+				(dep) => dep.required,
+			)) {
+				const record = manifest.stages.find(
+					(entry) => entry.stageId === dependency.stageId,
+				);
+				if (!record)
+					throw new Error(
+						`Missing fixture stage ${dependency.stageId}`,
+					);
+				record.state = "SUCCEEDED";
+			}
+			for (const requiredInput of stage.inputContract.requiredArtifacts) {
+				const contractPath = requiredInput.path.replaceAll(
+					"{edition}",
+					EDITION_DATE,
+				);
+				if (contractPath.startsWith("memory://")) continue;
+				if (contractPath.endsWith("/")) {
+					mkdirSync(contractPath, { recursive: true });
+					writeFileSync(
+						join(contractPath, "test-fixture.json"),
+						"{}\n",
+					);
+					continue;
+				}
+				const fixturePath = contractPath.replaceAll(
+					"*",
+					"test-fixture",
+				);
+				mkdirSync(dirname(fixturePath), { recursive: true });
+				if (!existsSync(fixturePath))
+					writeFileSync(fixturePath, "{}\n");
+				const dependency = stage.dependencies.find((candidate) =>
+					getStageById(
+						candidate.stageId,
+					)?.outputContract.producedArtifacts.some(
+						(artifact) =>
+							artifact.artifactId === requiredInput.artifactId,
+					),
+				);
+				if (!dependency)
+					throw new Error(
+						`Missing producer for fixture ${requiredInput.artifactId}`,
+					);
+				const record = manifest.stages.find(
+					(entry) => entry.stageId === dependency.stageId,
+				);
+				if (!record)
+					throw new Error(
+						`Missing fixture stage ${dependency.stageId}`,
+					);
+				record.outputArtifacts = [
+					...record.outputArtifacts.filter(
+						(artifact) =>
+							artifact.artifactId !== requiredInput.artifactId,
+					),
+					{
+						artifactId: requiredInput.artifactId,
+						path: fixturePath,
+						required: true,
+					},
+				];
+				record.outputHashes = {
+					...record.outputHashes,
+					[requiredInput.artifactId]: computeContentHash(
+						readFileSync(fixturePath, "utf8"),
+					),
+				};
+			}
+			const result = await workflow.executeStage(stage);
+			expect(result.state).toBe("SUCCEEDED");
+			for (const requiredInput of stage.inputContract.requiredArtifacts) {
+				if (requiredInput.path.startsWith("memory://")) continue;
+				const boundInput = result.inputArtifacts.find(
+					(input) => input.artifactId === requiredInput.artifactId,
+				);
+				expect(boundInput).toBeDefined();
+				expect(boundInput?.contentHash).toBe(
+					result.inputHashes[requiredInput.artifactId],
+				);
+				if (requiredInput.path.includes("*"))
+					expect(boundInput?.path).not.toContain("*");
+			}
+			const saved = await workflow.loadManifest(editionId);
+			const savedStage = saved?.stages.find(
+				(entry) => entry.stageId === stage.stageId,
+			);
+			expect(savedStage?.outputArtifacts).toEqual(result.outputArtifacts);
+			expect(savedStage?.outputHashes).toEqual(result.outputHashes);
+			const refs = ArtifactRefSchema.array().parse(
+				result.outputArtifacts,
+			);
+			const expected = stage.outputContract.producedArtifacts.map(
+				(ref) => ({
+					artifactId: ref.artifactId,
+					path: ref.path.replaceAll("{edition}", EDITION_DATE),
+				}),
+			);
+			expect(refs).toHaveLength(6);
+			expect(refs).toEqual(
+				expect.arrayContaining(
+					expected.map((ref) => expect.objectContaining(ref)),
+				),
+			);
+			for (const ref of refs) {
+				const expectedHash = computeContentHash(
+					readFileSync(ref.path, "utf8"),
+				);
+				expect(ref.contentHash).toBe(expectedHash);
+				expect(result.outputHashes[ref.artifactId]).toBe(expectedHash);
+				expect(result.validationResults).toContainEqual(
+					expect.objectContaining({
+						rule: `artifact_${ref.artifactId}_produced`,
+						passed: true,
+					}),
+				);
+			}
+			expect(load()?.result.bookDeltaResultsRecorded).toBe(true);
+			const metadata = PublicationMetadataSchema.parse(
+				JSON.parse(readFileSync(`${auditPath}.meta.json`, "utf8")),
+			);
+			expect(metadata.contentHash).toBe(
+				computeContentHash(readFileSync(auditPath, "utf8")),
+			);
+			const successor = getStageById(
+				"wfs_h02_assemble_website_derivatives",
+			);
+			if (!successor) throw new Error("H02 is not registered");
+			for (const dependency of successor.dependencies) {
+				if (
+					!dependency.required ||
+					dependency.stageId === stage.stageId
+				)
+					continue;
+				const record = manifest.stages.find(
+					(entry) => entry.stageId === dependency.stageId,
+				);
+				if (!record)
+					throw new Error(
+						`Missing fixture stage ${dependency.stageId}`,
+					);
+				record.state = "SUCCEEDED";
+			}
+			const derivativeFixtures = [
+				{
+					stageId: "wfs_e03_generate_en_articles",
+					artifactId: "english-articles",
+					metadataId: "english-articles-meta",
+					path: `editions/edition_${EDITION_DATE}/derivatives/english-articles/article.md`,
+				},
+				{
+					stageId: "wfs_e04_generate_en_listening",
+					artifactId: "english-listening",
+					metadataId: "english-listening-meta",
+					path: `editions/edition_${EDITION_DATE}/derivatives/english-listening/listening.md`,
+				},
+			];
+			for (const fixture of derivativeFixtures) {
+				const record = manifest.stages.find(
+					(entry) => entry.stageId === fixture.stageId,
+				);
+				if (!record)
+					throw new Error(`Missing fixture stage ${fixture.stageId}`);
+				const content = `# ${fixture.artifactId}\n`;
+				mkdirSync(dirname(fixture.path), { recursive: true });
+				writeFileSync(fixture.path, content);
+				const metadata = PublicationMetadataSchema.parse({
+					artifactId: generateArtifactId(),
+					editionId: `edition_${EDITION_DATE}`,
+					editionDate: EDITION_DATE,
+					contentType:
+						fixture.artifactId === "english-articles"
+							? "english-derivative"
+							: "english-listening",
+					language: "en",
+					canonicalFilename: basename(fixture.path),
+					title: "Synthetic English derivative",
+					description: "Fixture content for H02 integration tests.",
+					publicationTimestamp: `${EDITION_DATE}T05:00:00Z`,
+					sourceReferences: [],
+					claimReferences: [],
+					topics: [],
+					organizations: [],
+					lifecycleStatus: "DRAFT",
+					validationStatus: "pending",
+					validationResults: [],
+					relatedVariants: [],
+					schemaVersion: PUBLICATION_SCHEMA_VERSION,
+					contentHash: computeContentHash(content),
+				});
+				writeFileSync(
+					`${fixture.path}.meta.json`,
+					JSON.stringify(metadata),
+				);
+				const artifacts = [
+					{
+						artifactId: fixture.artifactId,
+						path: fixture.path,
+						required: true,
+					},
+					{
+						artifactId: fixture.metadataId,
+						path: `${fixture.path}.meta.json`,
+						required: true,
+					},
+				];
+				record.outputArtifacts = artifacts;
+				record.outputHashes = Object.fromEntries(
+					artifacts.map((artifact) => [
+						artifact.artifactId,
+						computeContentHash(readFileSync(artifact.path, "utf8")),
+					]),
+				);
+			}
+			const indexPath = `editions/edition_${EDITION_DATE}/index.md`;
+			const indexContent = "# Synthetic daily index\n";
+			writeFileSync(indexPath, indexContent);
+			const indexMetadataPath = `${indexPath}.meta.json`;
+			const indexMetadataContent = JSON.stringify(
+				PublicationMetadataSchema.parse({
+					artifactId: generateArtifactId(),
+					editionId: `edition_${EDITION_DATE}`,
+					editionDate: EDITION_DATE,
+					contentType: "daily-index",
+					language: "nl",
+					canonicalFilename: "index.md",
+					title: "Synthetic daily index",
+					description:
+						"Fixture navigation data for H02 integration tests.",
+					publicationTimestamp: `${EDITION_DATE}T05:00:00Z`,
+					sourceReferences: [],
+					claimReferences: [],
+					topics: [],
+					organizations: [],
+					lifecycleStatus: "DRAFT",
+					validationStatus: "pending",
+					validationResults: [],
+					relatedVariants: [],
+					schemaVersion: PUBLICATION_SCHEMA_VERSION,
+					contentHash: computeContentHash(indexContent),
+				}),
+			);
+			writeFileSync(indexMetadataPath, indexMetadataContent);
+			const originalAudit = readFileSync(auditPath);
+			writeFileSync(auditPath, "# Changed after H01\n");
+			await expect(workflow.executeStage(successor)).rejects.toThrow(
+				"Input validation failed for final-research-audit: file hash differs from predecessor output",
+			);
+			rmSync(auditPath);
+			await expect(workflow.executeStage(successor)).rejects.toThrow(
+				"Input validation failed for final-research-audit: file is missing or unreadable",
+			);
+			writeFileSync(auditPath, originalAudit);
+
+			const articleFixture = derivativeFixtures.find(
+				(fixture) => fixture.artifactId === "english-articles",
+			);
+			const listeningFixture = derivativeFixtures.find(
+				(fixture) => fixture.artifactId === "english-listening",
+			);
+			const articleRecord = manifest.stages.find(
+				(entry) => entry.stageId === "wfs_e03_generate_en_articles",
+			);
+			const failedAssemblyRecord = manifest.stages.find(
+				(entry) => entry.stageId === successor.stageId,
+			);
+			if (
+				!articleFixture ||
+				!listeningFixture ||
+				!articleRecord ||
+				!failedAssemblyRecord
+			)
+				throw new Error("Missing H02 link-validation fixture records");
+			const originalArticleContent = readFileSync(
+				articleFixture.path,
+				"utf8",
+			);
+			const originalArticleHash =
+				articleRecord.outputHashes[articleFixture.artifactId];
+			if (!originalArticleHash)
+				throw new Error("Missing English article fixture hash");
+			const invalidArticleContent = `${originalArticleContent}\n[Missing target](../../canonical/missing-test-target.md)\n`;
+			writeFileSync(articleFixture.path, invalidArticleContent);
+			articleRecord.outputHashes[articleFixture.artifactId] =
+				computeContentHash(invalidArticleContent);
+			failedAssemblyRecord.state = "PENDING";
+			failedAssemblyRecord.outputArtifacts = [];
+			failedAssemblyRecord.outputHashes = {};
+
+			await expect(workflow.executeStage(successor)).rejects.toThrow(
+				"Required output artifacts not produced",
+			);
+			const brokenLinkManifest = await workflow.loadManifest(editionId);
+			expect(
+				brokenLinkManifest?.stages.find(
+					(entry) => entry.stageId === successor.stageId,
+				)?.state,
+			).toBe("FAILED");
+			for (const metadataPath of [
+				`${articleFixture.path}.meta.json`,
+				`${listeningFixture.path}.meta.json`,
+				indexMetadataPath,
+			]) {
+				const metadata = JSON.parse(readFileSync(metadataPath, "utf8"));
+				expect(metadata.lifecycleStatus).toBe("DRAFT");
+				expect(metadata.validationStatus).not.toBe("passed");
+			}
+
+			writeFileSync(articleFixture.path, originalArticleContent);
+			articleRecord.outputHashes[articleFixture.artifactId] =
+				originalArticleHash;
+			failedAssemblyRecord.state = "PENDING";
+			failedAssemblyRecord.outputArtifacts = [];
+			failedAssemblyRecord.outputHashes = {};
+			delete failedAssemblyRecord.error;
+			await workflow.persistManifest();
+			const successorResult = await workflow.executeStage(successor);
+			expect(successorResult.state).toBe("SUCCEEDED");
+			const h02Outputs = ArtifactRefSchema.array().parse(
+				successorResult.outputArtifacts,
+			);
+			expect(h02Outputs.map((ref) => ref.artifactId)).toEqual([
+				"final-english-articles",
+				"final-english-articles-metadata",
+				"final-english-listening",
+				"final-english-listening-metadata",
+				"final-daily-index",
+				"final-daily-index-metadata",
+			]);
+			for (const ref of h02Outputs) {
+				const hash = computeContentHash(readFileSync(ref.path, "utf8"));
+				expect(ref.contentHash).toBe(hash);
+				expect(successorResult.outputHashes[ref.artifactId]).toBe(hash);
+			}
+			const canonicalInputs = refs;
+			const derivativeInputs = derivativeFixtures.flatMap((fixture) => {
+				const record = manifest.stages.find(
+					(entry) => entry.stageId === fixture.stageId,
+				);
+				const artifacts = record?.outputArtifacts.filter(
+					(ref) =>
+						ref.artifactId === fixture.artifactId ||
+						ref.artifactId === fixture.metadataId,
+				);
+				if (!artifacts || artifacts.length !== 2)
+					throw new Error(
+						`Missing fixture outputs ${fixture.artifactId}`,
+					);
+				return artifacts.map((artifact) => ({
+					...artifact,
+					contentHash: record?.outputHashes[artifact.artifactId],
+				}));
+			});
+			const expectedInputs = [...canonicalInputs, ...derivativeInputs];
+			expect(successorResult.inputArtifacts).toEqual(expectedInputs);
+			expect(successorResult.inputHashes).toEqual(
+				Object.fromEntries(
+					expectedInputs.map((ref) => [
+						ref.artifactId,
+						manifest.stages.find((entry) =>
+							entry.outputArtifacts.some(
+								(output) =>
+									output.artifactId === ref.artifactId,
+							),
+						)?.outputHashes[ref.artifactId] ?? ref.contentHash,
+					]),
+				),
+			);
+
+			const h01Record = manifest.stages.find(
+				(entry) => entry.stageId === stage.stageId,
+			);
+			const h02Record = manifest.stages.find(
+				(entry) => entry.stageId === successor.stageId,
+			);
+			if (!h01Record || !h02Record)
+				throw new Error("Missing H01/H02 fixture records");
+			const auditOutput = h01Record.outputArtifacts.find(
+				(ref) => ref.artifactId === "final-research-audit",
+			);
+			const auditOutputHash =
+				h01Record.outputHashes["final-research-audit"];
+			if (!auditOutput || !auditOutputHash)
+				throw new Error("Missing required H01 audit fixture output");
+
+			h02Record.state = "PENDING";
+			h02Record.outputArtifacts = [];
+			h02Record.outputHashes = {};
+			h01Record.outputArtifacts = h01Record.outputArtifacts.map((ref) =>
+				ref.artifactId === "final-research-audit"
+					? { ...ref, path: `${ref.path}.unexpected` }
+					: ref,
+			);
+			await expect(workflow.executeStage(successor)).rejects.toThrow(
+				"final-research-audit (path differs from required input contract)",
+			);
+			h01Record.outputArtifacts = h01Record.outputArtifacts.map((ref) =>
+				ref.artifactId === "final-research-audit" ? auditOutput : ref,
+			);
+
+			delete h01Record.outputHashes["final-research-audit"];
+			await expect(workflow.executeStage(successor)).rejects.toThrow(
+				"final-research-audit (predecessor output hash missing)",
+			);
+			h01Record.outputHashes["final-research-audit"] = auditOutputHash;
+
+			h01Record.outputArtifacts = h01Record.outputArtifacts.filter(
+				(ref) => ref.artifactId !== "final-research-audit",
+			);
+			delete h01Record.outputHashes["final-research-audit"];
+			h02Record.state = "PENDING";
+			h02Record.outputArtifacts = [];
+			h02Record.outputHashes = {};
+			await workflow.persistManifest();
+
+			await expect(workflow.executeStage(successor)).rejects.toThrow(
+				"Missing required input artifact: final-research-audit",
+			);
+
+			const newsletterPath = getNewsletterPath(EDITION_DATE);
+			const newsletterMetadataPath = `${newsletterPath}.meta.json`;
+			h01Record.state = "PENDING";
+			h01Record.outputArtifacts = result.outputArtifacts;
+			h01Record.outputHashes = result.outputHashes;
+			delete h01Record.error;
+			// H01's upstream hash refers to the original E02b audit bytes.
+			writeFileSync(auditPath, initialAudit);
+			writeFileSync(newsletterMetadataPath, "{}");
+			await workflow.persistManifest();
+			await expect(workflow.executeStage(stage)).rejects.toThrow(
+				"Required output artifacts not produced: final-newsletter",
+			);
+			const failedManifest = await workflow.loadManifest(editionId);
+			expect(
+				failedManifest?.stages.find(
+					(entry) => entry.stageId === stage.stageId,
+				)?.state,
+			).toBe("FAILED");
+		} finally {
+			if (workflow) await workflow.releaseLock();
+			process.chdir(originalCwd);
+		}
+	});
+
 	it("produces evidence the K gate can observe without fabricating unrelated success", async () => {
 		const engine = makeEngine(
 			makeDossier([

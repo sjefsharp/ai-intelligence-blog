@@ -8,7 +8,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -17,9 +17,16 @@ import {
 	AcceptanceReportSchema,
 	AcceptanceDecisionSchema,
 } from "./schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, "..", "..", "..");
+
+function resolveProjectPath(path: string): string {
+	// Node.js v22 path.resolve preserves absolute caller paths and roots relative paths at PROJECT_ROOT.
+	// https://nodejs.org/docs/latest-v22.x/api/path.html
+	return resolve(PROJECT_ROOT, path);
+}
 
 /** Default directory for acceptance reports. */
 export const DEFAULT_ACCEPTANCE_DIR = "data/acceptance-reports";
@@ -105,43 +112,44 @@ export async function persistAcceptanceReport(
 	report: AcceptanceReport,
 	outputDir: string = DEFAULT_ACCEPTANCE_DIR,
 ): Promise<{ reportPath: string; contentHash: string }> {
-	const dir = join(PROJECT_ROOT, outputDir);
-	await fs.mkdir(dir, { recursive: true });
+	return fencedWrite(async () => {
+		const dir = resolveProjectPath(outputDir);
+		await fs.mkdir(dir, { recursive: true });
 
-	const reportPath = join(dir, `${report.editionId}_${report.reportId}.json`);
-
-	// Finalize report with content hash
-	const finalizedReport = finalizeReport(report);
-
-	// Atomic write
-	const tempPath = `${reportPath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-	await fs.writeFile(
-		tempPath,
-		canonicalStringify(
-			finalizedReport as unknown as Record<string, unknown>,
-		),
-		"utf-8",
-	);
-	await fs.rename(tempPath, reportPath);
-
-	// Readback verification
-	const savedContent = await fs.readFile(reportPath, "utf-8");
-	const savedReport = JSON.parse(savedContent) as AcceptanceReport;
-
-	// Verify content hash
-	const { contentHash: savedHash, ...savedWithoutHash } = savedReport;
-	const verifiedHash = computeObjectHash(
-		savedWithoutHash as unknown as Record<string, unknown>,
-	);
-
-	if (verifiedHash !== savedHash) {
-		throw new Error(
-			`Readback verification failed for acceptance report ${report.editionId}: ` +
-				`content hash mismatch (expected: ${savedHash}, actual: ${verifiedHash})`,
+		const reportPath = join(
+			dir,
+			`${report.editionId}_${report.reportId}.json`,
 		);
-	}
 
-	return { reportPath, contentHash: savedHash };
+		const finalizedReport = finalizeReport(report);
+
+		const tempPath = `${reportPath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+		await fs.writeFile(
+			tempPath,
+			canonicalStringify(
+				finalizedReport as unknown as Record<string, unknown>,
+			),
+			"utf-8",
+		);
+		await fs.rename(tempPath, reportPath);
+
+		const savedContent = await fs.readFile(reportPath, "utf-8");
+		const savedReport = JSON.parse(savedContent) as AcceptanceReport;
+
+		const { contentHash: savedHash, ...savedWithoutHash } = savedReport;
+		const verifiedHash = computeObjectHash(
+			savedWithoutHash as unknown as Record<string, unknown>,
+		);
+
+		if (verifiedHash !== savedHash) {
+			throw new Error(
+				`Readback verification failed for acceptance report ${report.editionId}: ` +
+					`content hash mismatch (expected: ${savedHash}, actual: ${verifiedHash})`,
+			);
+		}
+
+		return { reportPath, contentHash: savedHash };
+	});
 }
 
 /**
@@ -151,46 +159,44 @@ export async function persistAcceptanceDecision(
 	decision: AcceptanceDecision,
 	outputDir: string = DEFAULT_ACCEPTANCE_DIR,
 ): Promise<{ decisionPath: string; contentHash: string }> {
-	const dir = join(PROJECT_ROOT, outputDir);
-	await fs.mkdir(dir, { recursive: true });
+	return fencedWrite(async () => {
+		const dir = resolveProjectPath(outputDir);
+		await fs.mkdir(dir, { recursive: true });
 
-	const decisionPath = join(
-		dir,
-		`${decision.editionId}_${decision.decisionId}.decision.json`,
-	);
-
-	// Finalize decision with content hash
-	const finalizedDecision = finalizeDecision(decision);
-
-	// Atomic write
-	const tempPath = `${decisionPath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-	await fs.writeFile(
-		tempPath,
-		canonicalStringify(
-			finalizedDecision as unknown as Record<string, unknown>,
-		),
-		"utf-8",
-	);
-	await fs.rename(tempPath, decisionPath);
-
-	// Readback verification
-	const savedContent = await fs.readFile(decisionPath, "utf-8");
-	const savedDecision = JSON.parse(savedContent) as AcceptanceDecision;
-
-	// Verify content hash
-	const { contentHash: savedHash, ...savedWithoutHash } = savedDecision;
-	const verifiedHash = computeObjectHash(
-		savedWithoutHash as unknown as Record<string, unknown>,
-	);
-
-	if (verifiedHash !== savedHash) {
-		throw new Error(
-			`Readback verification failed for acceptance decision ${decision.editionId}: ` +
-				`content hash mismatch (expected: ${savedHash}, actual: ${verifiedHash})`,
+		const decisionPath = join(
+			dir,
+			`${decision.editionId}_${decision.decisionId}.decision.json`,
 		);
-	}
 
-	return { decisionPath, contentHash: savedHash };
+		const finalizedDecision = finalizeDecision(decision);
+
+		const tempPath = `${decisionPath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+		await fs.writeFile(
+			tempPath,
+			canonicalStringify(
+				finalizedDecision as unknown as Record<string, unknown>,
+			),
+			"utf-8",
+		);
+		await fs.rename(tempPath, decisionPath);
+
+		const savedContent = await fs.readFile(decisionPath, "utf-8");
+		const savedDecision = JSON.parse(savedContent) as AcceptanceDecision;
+
+		const { contentHash: savedHash, ...savedWithoutHash } = savedDecision;
+		const verifiedHash = computeObjectHash(
+			savedWithoutHash as unknown as Record<string, unknown>,
+		);
+
+		if (verifiedHash !== savedHash) {
+			throw new Error(
+				`Readback verification failed for acceptance decision ${decision.editionId}: ` +
+					`content hash mismatch (expected: ${savedHash}, actual: ${verifiedHash})`,
+			);
+		}
+
+		return { decisionPath, contentHash: savedHash };
+	});
 }
 
 /**
@@ -199,7 +205,7 @@ export async function persistAcceptanceDecision(
 export async function readAcceptanceReport(
 	reportPath: string,
 ): Promise<AcceptanceReport> {
-	const fullPath = join(PROJECT_ROOT, reportPath);
+	const fullPath = resolveProjectPath(reportPath);
 	const content = await fs.readFile(fullPath, "utf-8");
 	const parsed = JSON.parse(content);
 	return AcceptanceReportSchema.parse(parsed);
@@ -211,7 +217,7 @@ export async function readAcceptanceReport(
 export async function readAcceptanceDecision(
 	decisionPath: string,
 ): Promise<AcceptanceDecision> {
-	const fullPath = join(PROJECT_ROOT, decisionPath);
+	const fullPath = resolveProjectPath(decisionPath);
 	const content = await fs.readFile(fullPath, "utf-8");
 	const parsed = JSON.parse(content);
 	return AcceptanceDecisionSchema.parse(parsed);

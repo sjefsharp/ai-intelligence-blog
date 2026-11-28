@@ -606,6 +606,66 @@ describe("Omission Review Engine", () => {
 			// The report should have been written
 			expect(result.report.context.executionId).toBeDefined();
 		});
+
+		it("does not persist a workflow report after its lock is replaced", async () => {
+			const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+			const { tmpdir } = await import("node:os");
+			const { join } = await import("node:path");
+			const { claimEditionLock, withOwnedEditionLock } =
+				await import("../workflow-orchestrator/edition-lock.js");
+			const { runWithEditionWriteFence } =
+				await import("../workflow-orchestrator/write-fence.js");
+			const originalWorkingDirectory = process.cwd();
+			const testRoot = await mkdtemp(
+				join(tmpdir(), "omission-review-write-fence-"),
+			);
+
+			try {
+				process.chdir(testRoot);
+				const editionId = `edition_${EDITION_DATE}`;
+				const owner = await claimEditionLock(editionId, false);
+				const reportDir = join(testRoot, "data/omission-reviews");
+				const testEngine = createOmissionReviewEngine(reportDir);
+				const persistReport = Reflect.get(
+					testEngine,
+					"persistReport",
+				) as (report: unknown) => Promise<void>;
+				let signalPersistStarted!: () => void;
+				let allowPersist!: () => void;
+				const persistStarted = new Promise<void>((resolve) => {
+					signalPersistStarted = resolve;
+				});
+				const persistPermission = new Promise<void>((resolve) => {
+					allowPersist = resolve;
+				});
+				Object.defineProperty(testEngine, "persistReport", {
+					value: async (report: unknown) => {
+						signalPersistStarted();
+						await persistPermission;
+						return persistReport.call(testEngine, report);
+					},
+				});
+
+				const staleExecution = runWithEditionWriteFence(
+					(publish) => withOwnedEditionLock(owner, publish),
+					() => testEngine.execute(createTestInput()),
+				);
+
+				await persistStarted;
+				await claimEditionLock(editionId, true);
+				allowPersist();
+
+				await expect(staleExecution).rejects.toThrow(
+					"CONCURRENT_EXECUTION",
+				);
+				await expect(readdir(reportDir)).rejects.toMatchObject({
+					code: "ENOENT",
+				});
+			} finally {
+				process.chdir(originalWorkingDirectory);
+				await rm(testRoot, { recursive: true, force: true });
+			}
+		});
 	});
 });
 

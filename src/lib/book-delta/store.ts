@@ -15,6 +15,7 @@ import {
 	type BookDeltaKnowledgeContinuityResult,
 	BOOK_DELTA_PROPOSAL_ID_PREFIX,
 	BOOK_DELTA_ARTIFACT_ID_PREFIX,
+	BOOK_DELTA_ID_PATTERNS,
 	BOOK_DELTA_SCHEMA_VERSION,
 } from "./schema.js";
 import {
@@ -26,6 +27,7 @@ import {
 	computeObjectHash,
 	canonicalStringify,
 } from "./validate.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, "..", "..", "..");
@@ -51,12 +53,14 @@ async function ensureDir(dirPath: string): Promise<void> {
 
 /** Atomic write: write to temp file, then rename. */
 async function atomicWrite(filePath: string, content: string): Promise<void> {
-	const dir = dirname(filePath);
-	await ensureDir(dir);
+	await fencedWrite(async () => {
+		const dir = dirname(filePath);
+		await ensureDir(dir);
 
-	const tempPath = `${filePath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-	await fs.writeFile(tempPath, content, "utf8");
-	await fs.rename(tempPath, filePath);
+		const tempPath = `${filePath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+		await fs.writeFile(tempPath, content, "utf8");
+		await fs.rename(tempPath, filePath);
+	});
 }
 
 /** Read file with UTF-8 encoding. */
@@ -409,10 +413,21 @@ export async function readBookDeltaArtifact(
 export async function readBookDeltaEvaluationResult(
 	editionDate: string,
 ): Promise<BookDeltaEvaluationResult> {
+	if (!BOOK_DELTA_ID_PATTERNS.editionDate.test(editionDate)) {
+		throw new Error("Invalid Book Delta edition date");
+	}
 	const resultPath = getEvaluationResultPath(editionDate);
 	const content = await readFileUtf8(resultPath);
-	const parsed = JSON.parse(content);
-	return validateBookDeltaEvaluationResult(parsed);
+	const result = validateBookDeltaEvaluationResult(JSON.parse(content));
+	if (
+		result.editionDate !== editionDate ||
+		result.editionId !== `edition_${editionDate}`
+	) {
+		throw new Error(
+			`Book Delta evaluation does not match edition ${editionDate}`,
+		);
+	}
+	return result;
 }
 
 /**

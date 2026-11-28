@@ -61,6 +61,7 @@ import type {
 } from "../fact-dossier/schema.js";
 
 import { getEditorialWindow } from "../editorial-window.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 import type { CandidateNewsItem, DiscoveredItem } from "../signal-desk.js";
 import type { ClaimVerificationRecord } from "../evidence-verification/types.js";
@@ -2041,15 +2042,21 @@ export class OmissionReviewEngine {
 	 * Persist the omission review report
 	 */
 	private async persistReport(report: OmissionReviewReport): Promise<void> {
-		const fs = await import("fs/promises");
-		const path = await import("path");
+		await fencedWrite(async () => {
+			const fs = await import("fs/promises");
+			const path = await import("path");
 
-		await fs.mkdir(this.reportDir, { recursive: true });
+			await fs.mkdir(this.reportDir, { recursive: true });
 
-		const filename = `${report.context.editionDate}_${report.context.executionId.slice(0, 8)}.json`;
-		const filepath = path.join(this.reportDir, filename);
+			const filename = `${report.context.editionDate}_${report.context.executionId.slice(0, 8)}.json`;
+			const filepath = path.join(this.reportDir, filename);
 
-		await fs.writeFile(filepath, JSON.stringify(report, null, 2), "utf-8");
+			await fs.writeFile(
+				filepath,
+				JSON.stringify(report, null, 2),
+				"utf-8",
+			);
+		});
 	}
 }
 

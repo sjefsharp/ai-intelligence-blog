@@ -26,6 +26,10 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import {
+	evaluateAudioQualityWrapper,
+	evaluateListeningQualityWrapper,
+} from "./index.js";
 import type { ListeningQualityEvaluationInput } from "../listening-quality-evaluation/schema.js";
 import type {
 	CanonicalFactDossier,
@@ -1120,5 +1124,49 @@ Vandaag geen ontwikkelingen.
 		// Should not throw
 		const validated = ListeningQualityEvaluationReportSchema.parse(report);
 		expect(validated.reportId).toMatch(/^lqe_[a-f0-9]{16}$/);
+	});
+});
+
+describe("Listening Quality Workflow Wrapper", () => {
+	it("uses the repaired fact dossier input", async () => {
+		const factDossier = createMockDossier();
+		const report = await evaluateListeningQualityWrapper({
+			editionDate: factDossier.editionDate,
+			"listening-nl-md": {
+				markdown: createValidNarrative(),
+				artifactId: "pubart_0000000000000001",
+			},
+			"repaired-fact-dossier": factDossier,
+			"resolved-editorial-manifest": createMockManifest(),
+			"historical-regression-report": createMockHistoricalRegression(),
+			validationMode: true,
+		});
+
+		expect(report.factDossierId).toBe(factDossier.dossierId);
+	});
+
+	it("uses the repaired fact dossier in the audio wrapper", async () => {
+		const factDossier = createMockDossier();
+		const baseInput = {
+			editionDate: factDossier.editionDate,
+			"listening-nl-md": {
+				markdown: createValidNarrative(),
+				artifactId: "pubart_0000000000000001",
+			},
+			"repaired-fact-dossier": factDossier,
+			"resolved-editorial-manifest": createMockManifest(),
+			"historical-regression-report": createMockHistoricalRegression(),
+			validationMode: true,
+		};
+		const q1q10Report = await evaluateListeningQualityWrapper(baseInput);
+
+		const result = await evaluateAudioQualityWrapper({
+			...baseInput,
+			"q1q10-evaluation": q1q10Report,
+		});
+
+		expect(result.evaluationReport.factDossierId).toBe(
+			factDossier.dossierId,
+		);
 	});
 });

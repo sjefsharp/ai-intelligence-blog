@@ -29,6 +29,7 @@ import {
 	type HistoricalRegressionReport,
 	type HistoricalTraceabilityRecord,
 } from "./schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 export const DEFAULT_HISTORICAL_REGRESSION_DIR = "data/historical-regression";
 
@@ -209,6 +210,12 @@ export class HistoricalRegressionStore {
 	async saveReport(
 		report: HistoricalRegressionReport,
 	): Promise<SaveReportResult> {
+		return fencedWrite(() => this.saveReportWhileOwned(report));
+	}
+
+	private async saveReportWhileOwned(
+		report: HistoricalRegressionReport,
+	): Promise<SaveReportResult> {
 		await this.initialize();
 
 		const computedHash = computeRegressionReportContentHash(report);
@@ -273,7 +280,7 @@ export class HistoricalRegressionStore {
 		};
 		await this.saveIndex(index);
 
-		await this.appendTraceability(report);
+		await this.appendTraceabilityWhileOwned(report);
 
 		return {
 			saved: true,
@@ -286,6 +293,12 @@ export class HistoricalRegressionStore {
 
 	/** Append traceability records, deduplicated by deterministic recordId. */
 	async appendTraceability(
+		report: HistoricalRegressionReport,
+	): Promise<HistoryTraceabilityAppendResult> {
+		return fencedWrite(() => this.appendTraceabilityWhileOwned(report));
+	}
+
+	private async appendTraceabilityWhileOwned(
 		report: HistoricalRegressionReport,
 	): Promise<HistoryTraceabilityAppendResult> {
 		await this.initialize();

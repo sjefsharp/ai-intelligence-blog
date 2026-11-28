@@ -40,6 +40,7 @@ import type {
 	EditorialDispositionLink,
 	TraceabilityStep,
 } from "./types.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 import type {
 	SourceConfig,
@@ -1276,12 +1277,18 @@ export class DiscoveryLedger {
 	 * Persist ledger entry to disk
 	 */
 	private async persistEntry(entry: DiscoveryLedgerEntry): Promise<void> {
-		await fs.mkdir(this.ledgerDir, { recursive: true });
+		await fencedWrite(async () => {
+			await fs.mkdir(this.ledgerDir, { recursive: true });
 
-		const filename = `${entry.executionContext.editionDate}_${entry.executionContext.executionId.slice(0, 8)}.json`;
-		const filepath = path.join(this.ledgerDir, filename);
+			const filename = `${entry.executionContext.editionDate}_${entry.executionContext.executionId.slice(0, 8)}.json`;
+			const filepath = path.join(this.ledgerDir, filename);
 
-		await fs.writeFile(filepath, JSON.stringify(entry, null, 2), "utf-8");
+			await fs.writeFile(
+				filepath,
+				JSON.stringify(entry, null, 2),
+				"utf-8",
+			);
+		});
 	}
 
 	/**
@@ -1349,45 +1356,47 @@ export class DiscoveryLedger {
 	 * Prune old history files beyond retention
 	 */
 	private async pruneHistory(): Promise<void> {
-		try {
-			const files = await fs.readdir(this.ledgerDir);
-			const jsonFiles = files.filter((f) => f.endsWith(".json"));
+		await fencedWrite(async () => {
+			try {
+				const files = await fs.readdir(this.ledgerDir);
+				const jsonFiles = files.filter((f) => f.endsWith(".json"));
 
-			// Parse dates from filenames
-			const fileDates = jsonFiles
-				.map((f) => {
-					const dateStr = f.split("_")[0];
-					const date = new Date(dateStr);
-					return { file: f, date: date.getTime() };
-				})
-				.filter((f) => !isNaN(f.date))
-				.sort((a, b) => b.date - a.date); // Newest first
+				// Parse dates from filenames
+				const fileDates = jsonFiles
+					.map((f) => {
+						const dateStr = f.split("_")[0];
+						const date = new Date(dateStr);
+						return { file: f, date: date.getTime() };
+					})
+					.filter((f) => !isNaN(f.date))
+					.sort((a, b) => b.date - a.date); // Newest first
 
-			// Keep only maxHistoryFiles
-			if (fileDates.length > this.maxHistoryFiles) {
-				const toDelete = fileDates.slice(this.maxHistoryFiles);
-				for (const { file } of toDelete) {
-					await fs.unlink(path.join(this.ledgerDir, file));
+				// Keep only maxHistoryFiles
+				if (fileDates.length > this.maxHistoryFiles) {
+					const toDelete = fileDates.slice(this.maxHistoryFiles);
+					for (const { file } of toDelete) {
+						await fs.unlink(path.join(this.ledgerDir, file));
+					}
 				}
+
+				// Also delete files older than retention period
+				// Only delete files with dates in the past (not future dates)
+				const now = Date.now();
+				const cutoffTime =
+					now - this.historyRetentionDays * 24 * 60 * 60 * 1000;
+				for (const { file, date } of fileDates) {
+					// Skip files with future dates (edition dates in the future)
+					if (date > now) {
+						continue;
+					}
+					if (date < cutoffTime) {
+						await fs.unlink(path.join(this.ledgerDir, file));
+					}
+				}
+			} catch {
+				// Ignore pruning errors
 			}
-
-			// Also delete files older than retention period
-			// Only delete files with dates in the past (not future dates)
-			const now = Date.now();
-			const cutoffTime =
-				now - this.historyRetentionDays * 24 * 60 * 60 * 1000;
-			for (const { file, date } of fileDates) {
-				// Skip files with future dates (edition dates in the future)
-				if (date > now) {
-					continue;
-				}
-				if (date < cutoffTime) {
-					await fs.unlink(path.join(this.ledgerDir, file));
-				}
-			}
-		} catch {
-			// Ignore pruning errors
-		}
+		});
 	}
 
 	/**

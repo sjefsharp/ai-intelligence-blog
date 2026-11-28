@@ -61,11 +61,11 @@ export async function readEditionLock(
 	}
 }
 
-/** Serialize cooperating writers and publish only a complete JSON record. */
-async function updateEditionLock(
+/** Run a publication while excluding lock replacement and other updates. */
+async function withLockUpdateGuard<T>(
 	path: string,
-	update: (current: WorkflowLock | null) => WorkflowLock | null,
-): Promise<WorkflowLock | null> {
+	operation: (temporary: string) => Promise<T>,
+): Promise<T> {
 	const guard = `${path}.update`;
 	for (let attempt = 0; ; attempt++) {
 		try {
@@ -85,6 +85,19 @@ async function updateEditionLock(
 
 	const temporary = join(guard, "state.json");
 	try {
+		return await operation(temporary);
+	} finally {
+		await fs.rm(temporary, { force: true });
+		await fs.rmdir(guard);
+	}
+}
+
+/** Serialize cooperating writers and publish only a complete JSON record. */
+async function updateEditionLock(
+	path: string,
+	update: (current: WorkflowLock | null) => WorkflowLock | null,
+): Promise<WorkflowLock | null> {
+	return withLockUpdateGuard(path, async (temporary) => {
 		const next = update(await readEditionLock(path));
 		if (next) {
 			await fs.writeFile(temporary, JSON.stringify(next, null, 2), {
@@ -94,10 +107,27 @@ async function updateEditionLock(
 			await fs.rename(temporary, path);
 		}
 		return next;
-	} finally {
-		await fs.rm(temporary, { force: true });
-		await fs.rmdir(guard);
-	}
+	});
+}
+
+/** Publish only while this workflow run still owns the edition lock. */
+export async function withOwnedEditionLock<T>(
+	owner: WorkflowLock,
+	publish: () => Promise<T>,
+): Promise<T> {
+	const path = editionLockPath(owner.editionId);
+	return withLockUpdateGuard(path, async () => {
+		const current = await readEditionLock(path);
+		if (
+			current?.lockId !== owner.lockId ||
+			current.editionId !== owner.editionId
+		) {
+			throw new Error(
+				`CONCURRENT_EXECUTION: This run lost ownership of ${owner.editionId}`,
+			);
+		}
+		return publish();
+	});
 }
 
 export async function claimEditionLock(

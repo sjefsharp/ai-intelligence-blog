@@ -49,6 +49,19 @@
  */
 
 import { describe, it, expect } from "vitest";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadKnowledgeContinuityEvidence } from "./knowledge-continuity-evidence.js";
 
 import {
 	PUBLICATION_ACCEPTANCE_SCHEMA_VERSION,
@@ -97,7 +110,16 @@ import {
 	finalizeDecision,
 	generateHumanReadableSummary,
 	generateDecisionSummary,
+	persistAcceptanceReport,
+	persistAcceptanceDecision,
+	readAcceptanceReport,
+	readAcceptanceDecision,
 } from "./report-generator.js";
+import {
+	claimEditionLock,
+	withOwnedEditionLock,
+} from "../workflow-orchestrator/edition-lock.js";
+import { runWithEditionWriteFence } from "../workflow-orchestrator/write-fence.js";
 
 // ============================================================================
 // Helpers
@@ -107,6 +129,7 @@ const EDITION_ID = "edition_2025-01-15";
 const EDITION_DATE = "2025-01-15";
 const WORKFLOW_RUN_ID = "wfr_0000000000000001";
 const CONTRACT_VERSION = "1.0.0";
+const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 function createPassingGateResult(
 	gateId: string,
@@ -798,6 +821,58 @@ describe("Publication Acceptance Authority — Aggregation", () => {
 });
 
 describe("Publication Acceptance Authority — Evaluator", () => {
+	it.each([
+		["missing", undefined],
+		["malformed JSON", '{"evaluationPerformed":'],
+		[
+			"schema-incomplete JSON",
+			JSON.stringify({
+				editionId: EDITION_ID,
+				editionDate: EDITION_DATE,
+				evaluationPerformed: true,
+			}),
+		],
+	])(
+		"blocks publication when the persisted Book Delta evaluation is %s",
+		(_scenario, contents) => {
+			const dataRoot = mkdtempSync(
+				join(tmpdir(), "acceptance-book-delta-"),
+			);
+			try {
+				if (contents !== undefined) {
+					const editionDir = join(
+						dataRoot,
+						"book-delta",
+						EDITION_DATE,
+					);
+					mkdirSync(editionDir, { recursive: true });
+					writeFileSync(
+						join(editionDir, "book-delta-evaluation.json"),
+						contents,
+					);
+				}
+				const evidence = loadKnowledgeContinuityEvidence(EDITION_DATE, {
+					dataRoot,
+				});
+				const { report, decision } = evaluateAcceptance(
+					createPassingEvaluationInput({
+						knowledgeContinuityResult: evidence?.result,
+					}),
+				);
+				expect(
+					report.gateResults.find(
+						(gate) => gate.gateId === "gate_knowledge_continuity",
+					)?.status,
+				).toBe("UNVERIFIED");
+				expect(decision.decisionStatus).toBe("INCOMPLETE");
+				expect(decision.publicationEligible).toBe(false);
+				expect(report.deploymentEligible).toBe(false);
+			} finally {
+				rmSync(dataRoot, { recursive: true, force: true });
+			}
+		},
+	);
+
 	it("evaluates all gates and produces VALIDATED decision with passing results", () => {
 		const input = createPassingEvaluationInput();
 		const { report, decision, aggregationResult } =
@@ -943,6 +1018,183 @@ describe("Publication Acceptance Authority — Report Generator", () => {
 		expect(summary).toContain("PUBLICATION ACCEPTANCE DECISION");
 		expect(summary).toContain(EDITION_ID);
 		expect(summary).toContain("VALIDATED");
+	});
+
+	it("preserves absolute output directories for reports and decisions", async () => {
+		const { report, decision } = evaluateAcceptance(
+			createPassingEvaluationInput(),
+		);
+		const testRoot = mkdtempSync(
+			join(tmpdir(), "acceptance-absolute-output-"),
+		);
+		const outputDir = join(testRoot, "reports");
+
+		try {
+			const reportResult = await persistAcceptanceReport(
+				report,
+				outputDir,
+			);
+			const decisionResult = await persistAcceptanceDecision(
+				decision,
+				outputDir,
+			);
+
+			expect(reportResult.reportPath).toBe(
+				join(outputDir, `${report.editionId}_${report.reportId}.json`),
+			);
+			expect(decisionResult.decisionPath).toBe(
+				join(
+					outputDir,
+					`${decision.editionId}_${decision.decisionId}.decision.json`,
+				),
+			);
+			expect(reportResult.contentHash).toMatch(/^sha256:[a-f0-9]{64}$/);
+			expect(decisionResult.contentHash).toMatch(/^sha256:[a-f0-9]{64}$/);
+			await expect(
+				readAcceptanceReport(reportResult.reportPath),
+			).resolves.toMatchObject({
+				contentHash: reportResult.contentHash,
+			});
+			await expect(
+				readAcceptanceDecision(decisionResult.decisionPath),
+			).resolves.toMatchObject({
+				contentHash: decisionResult.contentHash,
+			});
+		} finally {
+			rmSync(testRoot, { recursive: true, force: true });
+			rmSync(join(PROJECT_ROOT, outputDir), {
+				recursive: true,
+				force: true,
+			});
+		}
+	});
+
+	it("prints the persisted report hash from the acceptance CLI", async () => {
+		const { spawnSync } = await import("node:child_process");
+		const testRoot = mkdtempSync(
+			join(tmpdir(), "acceptance-cli-report-hash-"),
+		);
+		const outputDir = join(
+			testRoot,
+			"data",
+			"scheduler",
+			"runs",
+			`${EDITION_ID}_test`,
+		);
+
+		try {
+			const result = spawnSync(
+				"pnpm",
+				[
+					"exec",
+					"tsx",
+					"scripts/run-acceptance.ts",
+					"--edition",
+					EDITION_DATE,
+					"--mode",
+					"VALIDATE",
+					"--output-dir",
+					outputDir,
+				],
+				{
+					cwd: PROJECT_ROOT,
+					encoding: "utf-8",
+					maxBuffer: 1_000_000,
+					timeout: 30_000,
+				},
+			);
+
+			expect(result.error).toBeUndefined();
+			const reportFilename = readdirSync(outputDir).find(
+				(filename) =>
+					filename.endsWith(".json") &&
+					!filename.endsWith(".decision.json"),
+			);
+			const decisionFilename = readdirSync(outputDir).find((filename) =>
+				filename.endsWith(".decision.json"),
+			);
+			if (!reportFilename || !decisionFilename) {
+				throw new Error(
+					"Acceptance CLI did not persist both output files",
+				);
+			}
+
+			const persistedReport = JSON.parse(
+				readFileSync(join(outputDir, reportFilename), "utf-8"),
+			) as { contentHash: string };
+			const persistedDecision = JSON.parse(
+				readFileSync(join(outputDir, decisionFilename), "utf-8"),
+			) as { acceptanceReportLocation: string };
+
+			expect(result.stdout).toContain(
+				`Content Hash: ${persistedReport.contentHash}`,
+			);
+			expect(persistedDecision.acceptanceReportLocation).toBe(
+				relative(PROJECT_ROOT, join(outputDir, reportFilename)),
+			);
+		} finally {
+			rmSync(testRoot, { recursive: true, force: true });
+			rmSync(join(PROJECT_ROOT, outputDir), {
+				recursive: true,
+				force: true,
+			});
+		}
+	}, 30_000);
+
+	it("does not persist an acceptance report after lock takeover", async () => {
+		const { report } = evaluateAcceptance(createPassingEvaluationInput());
+		const originalCwd = process.cwd();
+		const workspace = mkdtempSync(
+			join(tmpdir(), "acceptance-report-fence-"),
+		);
+		process.chdir(workspace);
+		const targetDirectory = join(workspace, "reports");
+		const outputDir = relative(PROJECT_ROOT, targetDirectory);
+		const owner = await claimEditionLock(EDITION_ID, false);
+		await claimEditionLock(EDITION_ID, true);
+
+		try {
+			await expect(
+				runWithEditionWriteFence(
+					(publish) => withOwnedEditionLock(owner, publish),
+					() => persistAcceptanceReport(report, outputDir),
+				),
+			).rejects.toThrow("CONCURRENT_EXECUTION");
+			expect(
+				existsSync(targetDirectory) ? readdirSync(targetDirectory) : [],
+			).toEqual([]);
+		} finally {
+			process.chdir(originalCwd);
+			rmSync(workspace, { recursive: true, force: true });
+		}
+	});
+
+	it("does not persist an acceptance decision after lock takeover", async () => {
+		const { decision } = evaluateAcceptance(createPassingEvaluationInput());
+		const originalCwd = process.cwd();
+		const workspace = mkdtempSync(
+			join(tmpdir(), "acceptance-decision-fence-"),
+		);
+		process.chdir(workspace);
+		const targetDirectory = join(workspace, "reports");
+		const outputDir = relative(PROJECT_ROOT, targetDirectory);
+		const owner = await claimEditionLock(EDITION_ID, false);
+		await claimEditionLock(EDITION_ID, true);
+
+		try {
+			await expect(
+				runWithEditionWriteFence(
+					(publish) => withOwnedEditionLock(owner, publish),
+					() => persistAcceptanceDecision(decision, outputDir),
+				),
+			).rejects.toThrow("CONCURRENT_EXECUTION");
+			expect(
+				existsSync(targetDirectory) ? readdirSync(targetDirectory) : [],
+			).toEqual([]);
+		} finally {
+			process.chdir(originalCwd);
+			rmSync(workspace, { recursive: true, force: true });
+		}
 	});
 });
 

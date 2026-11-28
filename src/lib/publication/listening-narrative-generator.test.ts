@@ -11,6 +11,10 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { promises as fs } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
 	ListeningNarrativeGenerationInput,
 	ListeningStoryContext,
@@ -21,6 +25,11 @@ import type {
 } from "../editorial-selection/schema.js";
 import type { CanonicalCandidate } from "../fact-dossier/schema.js";
 import type { HistoricalRelationship } from "../historical-regression/schema.js";
+import {
+	claimEditionLock,
+	withOwnedEditionLock,
+} from "../workflow-orchestrator/edition-lock.js";
+import { runWithEditionWriteFence } from "../workflow-orchestrator/write-fence.js";
 
 // Mock the LLM client
 vi.mock("../free-llm-client.js", () => ({
@@ -902,5 +911,61 @@ describe("Listening Narrative Generator — Helper Functions", () => {
 		expect(countWordsListening("")).toBe(0);
 		expect(countWordsListening("   ")).toBe(0);
 		expect(countWordsListening("Een	woord\nmet	spaties")).toBe(4);
+	});
+
+	it("does not initialize a checkpoint directory after lock takeover", async () => {
+		const temporaryRoot = await mkdtemp(join(tmpdir(), "narrative-lock-"));
+		const originalCwd = process.cwd();
+		const checkpointDirectory = join(
+			process.cwd(),
+			"data",
+			"checkpoints",
+			"listening-narrative",
+			"2025-01-15",
+		);
+		process.chdir(temporaryRoot);
+
+		try {
+			const owner = await claimEditionLock("edition_2025-01-15", false);
+			await claimEditionLock("edition_2025-01-15", true);
+			const originalMkdir = fs.mkdir;
+			const mkdirSpy = vi
+				.spyOn(fs, "mkdir")
+				.mockImplementation((path, options) =>
+					path === checkpointDirectory
+						? Promise.resolve(undefined)
+						: originalMkdir.call(fs, path, options),
+				);
+			const input = createMockInput([
+				{
+					story: createMockStory(),
+					candidate: createMockCandidate(),
+					assessment: createMockAssessment(),
+					historicalRelationship: null,
+					historicalClassification: null,
+				},
+			]);
+
+			try {
+				await expect(
+					runWithEditionWriteFence(
+						(publish) => withOwnedEditionLock(owner, publish),
+						async () => {
+							const { generateListeningNarrativeMarkdown } =
+								await import("./listening-narrative-generator.js");
+							return generateListeningNarrativeMarkdown(input);
+						},
+					),
+				).rejects.toThrow("CONCURRENT_EXECUTION");
+				expect(mkdirSpy).not.toHaveBeenCalledWith(checkpointDirectory, {
+					recursive: true,
+				});
+			} finally {
+				mkdirSpy.mockRestore();
+			}
+		} finally {
+			process.chdir(originalCwd);
+			await rm(temporaryRoot, { recursive: true, force: true });
+		}
 	});
 });

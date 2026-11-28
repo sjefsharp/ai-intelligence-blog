@@ -864,13 +864,13 @@ function assembleMarkdown(
 	lines.push("");
 	lines.push("**Canonical Dutch publications for this edition:**");
 	lines.push(
-		`- [Technical Newsletter (NL)](../canonical/publication.md) — Nederlandse technische nieuwsbrief`,
+		`- [Technical Newsletter (NL)](../../canonical/publication.md) — Nederlandse technische nieuwsbrief`,
 	);
 	lines.push(
-		`- [Research Audit (NL)](../canonical/research-audit.md) — Technisch bewijs en editoriële verantwoording`,
+		`- [Research Audit (NL)](../../canonical/research-audit.md) — Technisch bewijs en editoriële verantwoording`,
 	);
 	lines.push(
-		`- [Listening Narrative (NL)](../canonical/AI Daily Intelligence — ${editionDate}.md) — Volledig Nederlandse luisternarratief`,
+		`- [Listening Narrative (NL)](../../canonical/AI Daily Intelligence — ${editionDate}.md) — Volledig Nederlandse luisternarratief`,
 	);
 
 	return lines.join("\n");
@@ -1044,9 +1044,9 @@ function generateMockEnglishArticle(
 		"*This article is independently authored from the canonical fact dossier and editorial selection manifest. All factual claims are traceable to original sources via claim identifiers.*\n\n";
 	markdown += "---\n\n";
 	markdown += "**Canonical Dutch publications for this edition:**\n";
-	markdown += `- [Technical Newsletter (NL)](../canonical/publication.md) — Nederlandse technische nieuwsbrief\n`;
-	markdown += `- [Research Audit (NL)](../canonical/research-audit.md) — Technisch bewijs en editoriële verantwoording\n`;
-	markdown += `- [Listening Narrative (NL)](../canonical/AI Daily Intelligence — ${editionDate}.md) — Volledig Nederlandse luisternarratief\n`;
+	markdown += `- [Technical Newsletter (NL)](../../canonical/publication.md) — Nederlandse technische nieuwsbrief\n`;
+	markdown += `- [Research Audit (NL)](../../canonical/research-audit.md) — Technisch bewijs en editoriële verantwoording\n`;
+	markdown += `- [Listening Narrative (NL)](../../canonical/AI Daily Intelligence — ${editionDate}.md) — Volledig Nederlandse luisternarratief\n`;
 
 	return markdown;
 }

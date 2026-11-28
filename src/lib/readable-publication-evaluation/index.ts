@@ -92,7 +92,9 @@ export async function evaluateReadablePublication(input: any): Promise<any> {
 
 	// Load fact dossier
 	const factDossierArtifact =
-		input["canonical-fact-dossier"] || input.canonicalFactDossier;
+		input["repaired-fact-dossier"] ||
+		input["canonical-fact-dossier"] ||
+		input.canonicalFactDossier;
 	let factDossier: any = {
 		candidates: [],
 		editionDate,

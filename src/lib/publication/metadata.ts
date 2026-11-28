@@ -213,7 +213,6 @@ export function createEnglishDerivativeMetadata(
  */
 export function createDailyIndex(
 	editionIdentity: EditionIdentity,
-	canonicalReferences: CanonicalReferences,
 	canonicalPublications: Array<{
 		contentType: "newsletter" | "research-audit" | "listening-narrative";
 		artifactId: string;
@@ -226,6 +225,7 @@ export function createDailyIndex(
 	englishDerivatives: Array<{
 		contentType: "english-derivative" | "english-listening";
 		artifactId: string;
+		filename: string;
 		title: string;
 		description: string;
 		lifecycleStatus: PublicationLifecycleStatus;
@@ -294,11 +294,11 @@ export function createDailyIndex(
 						contentType: d.contentType,
 						language: "en" as const,
 						artifactId: d.artifactId,
-						filename: `${d.artifactId}-${d.contentType}.md`, // Placeholder; actual filename set during packaging
+						filename: d.filename,
 						title: d.title,
 						description: d.description,
 						lifecycleStatus: d.lifecycleStatus,
-						relativePath: `derivatives/${d.contentType === "english-derivative" ? "en/articles" : "en/listening"}/${d.artifactId}-${d.contentType}.md`,
+						relativePath: `derivatives/${d.contentType === "english-derivative" ? "english-articles" : "english-listening"}/${d.filename}`,
 						sourceArtifactId: d.sourceArtifactId,
 					}))
 				: undefined,

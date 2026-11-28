@@ -25,6 +25,7 @@ import {
 } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { fencedWrite } from "./workflow-orchestrator/write-fence.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -212,7 +213,6 @@ export class CacheManager {
 
 	private load(): void {
 		if (!existsSync(this.cacheDir)) {
-			mkdirSync(this.cacheDir, { recursive: true });
 			return;
 		}
 		const files = readdirSync(this.cacheDir).filter((f) =>
@@ -252,9 +252,11 @@ export class CacheManager {
 		return undefined;
 	}
 
-	set(requestHash: string, entry: CacheEntry): void {
-		this.cache.set(requestHash, entry);
-		this.persist();
+	async set(requestHash: string, entry: CacheEntry): Promise<void> {
+		await fencedWrite(() => {
+			this.cache.set(requestHash, entry);
+			this.persist();
+		});
 	}
 
 	getStats(): {
@@ -272,11 +274,13 @@ export class CacheManager {
 		};
 	}
 
-	clear(): void {
-		this.cache.clear();
-		this.hits = 0;
-		this.misses = 0;
-		this.persist();
+	async clear(): Promise<void> {
+		await fencedWrite(() => {
+			this.cache.clear();
+			this.hits = 0;
+			this.misses = 0;
+			this.persist();
+		});
 	}
 }
 
@@ -295,7 +299,6 @@ export class CheckpointManager {
 
 	private load(): void {
 		if (!existsSync(this.checkpointDir)) {
-			mkdirSync(this.checkpointDir, { recursive: true });
 			return;
 		}
 		const files = readdirSync(this.checkpointDir).filter((f) =>
@@ -318,17 +321,20 @@ export class CheckpointManager {
 	private persist(id: string): void {
 		const checkpoint = this.checkpoints.get(id);
 		if (checkpoint) {
+			if (!existsSync(this.checkpointDir)) {
+				mkdirSync(this.checkpointDir, { recursive: true });
+			}
 			const filePath = join(this.checkpointDir, `${id}.json`);
 			writeFileSync(filePath, JSON.stringify(checkpoint));
 		}
 	}
 
-	create(
+	async create(
 		id: string,
 		operation: string,
 		totalSteps: number,
 		context: Record<string, unknown> = {},
-	): Checkpoint {
+	): Promise<Checkpoint> {
 		const checkpoint: Checkpoint = {
 			id,
 			operation,
@@ -337,8 +343,10 @@ export class CheckpointManager {
 			context,
 			timestamp: Date.now(),
 		};
-		this.checkpoints.set(id, checkpoint);
-		this.persist(id);
+		await fencedWrite(() => {
+			this.checkpoints.set(id, checkpoint);
+			this.persist(id);
+		});
 		return checkpoint;
 	}
 
@@ -346,44 +354,50 @@ export class CheckpointManager {
 		id: string,
 		step: number,
 		contextUpdate: Record<string, unknown> = {},
-	): Checkpoint | undefined {
-		const checkpoint = this.checkpoints.get(id);
-		if (!checkpoint) return undefined;
-		checkpoint.step = step;
-		checkpoint.context = { ...checkpoint.context, ...contextUpdate };
-		checkpoint.timestamp = Date.now();
-		this.persist(id);
-		return checkpoint;
+	): Promise<Checkpoint | undefined> {
+		return fencedWrite(() => {
+			const checkpoint = this.checkpoints.get(id);
+			if (!checkpoint) return undefined;
+			checkpoint.step = step;
+			checkpoint.context = { ...checkpoint.context, ...contextUpdate };
+			checkpoint.timestamp = Date.now();
+			this.persist(id);
+			return checkpoint;
+		});
 	}
 
 	complete(
 		id: string,
 		finalContext: Record<string, unknown> = {},
-	): Checkpoint | undefined {
-		const checkpoint = this.checkpoints.get(id);
-		if (!checkpoint) return undefined;
-		checkpoint.step = checkpoint.totalSteps;
-		checkpoint.context = { ...checkpoint.context, ...finalContext };
-		checkpoint.timestamp = Date.now();
-		this.persist(id);
-		return checkpoint;
+	): Promise<Checkpoint | undefined> {
+		return fencedWrite(() => {
+			const checkpoint = this.checkpoints.get(id);
+			if (!checkpoint) return undefined;
+			checkpoint.step = checkpoint.totalSteps;
+			checkpoint.context = { ...checkpoint.context, ...finalContext };
+			checkpoint.timestamp = Date.now();
+			this.persist(id);
+			return checkpoint;
+		});
 	}
 
 	get(id: string): Checkpoint | undefined {
 		return this.checkpoints.get(id);
 	}
 
-	delete(id: string): boolean {
-		const deleted = this.checkpoints.delete(id);
-		if (deleted) {
-			const filePath = join(this.checkpointDir, `${id}.json`);
-			if (existsSync(filePath)) {
-				try {
-					unlinkSync(filePath);
-				} catch {}
+	delete(id: string): Promise<boolean> {
+		return fencedWrite(() => {
+			const deleted = this.checkpoints.delete(id);
+			if (deleted) {
+				const filePath = join(this.checkpointDir, `${id}.json`);
+				if (existsSync(filePath)) {
+					try {
+						unlinkSync(filePath);
+					} catch {}
+				}
 			}
-		}
-		return deleted;
+			return deleted;
+		});
 	}
 
 	list(): Checkpoint[] {
@@ -672,7 +686,7 @@ export class FreeLLMClient {
 
 		// Checkpoint before request
 		if (this.config.enableCheckpoints && options.checkpointId) {
-			this.checkpoints.update(
+			await this.checkpoints.update(
 				options.checkpointId,
 				options.checkpointStep ?? 0,
 				{
@@ -708,7 +722,7 @@ export class FreeLLMClient {
 					this.budget.consume(result.tokensUsed.total);
 
 					if (this.config.enableCache) {
-						this.cache.set(requestHash, {
+						await this.cache.set(requestHash, {
 							response: result.content,
 							tokensUsed: result.tokensUsed.total,
 							timestamp: Date.now(),
@@ -717,7 +731,7 @@ export class FreeLLMClient {
 					}
 
 					if (this.config.enableCheckpoints && options.checkpointId) {
-						this.checkpoints.update(
+						await this.checkpoints.update(
 							options.checkpointId,
 							options.checkpointStep ?? 0,
 							{
@@ -840,11 +854,11 @@ export class FreeLLMClient {
 	/**
 	 * Reset client state (for testing)
 	 */
-	reset(): void {
+	async reset(): Promise<void> {
 		this.currentProviderIndex = 0;
 		this.requestCount = 0;
 		this.budget.reset();
-		this.cache.clear();
+		await this.cache.clear();
 	}
 
 	/**

@@ -25,7 +25,7 @@
 
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { readdirSync, readFileSync } from "fs";
 
 import {
@@ -1020,15 +1020,18 @@ async function main(): Promise<void> {
 	if (options.mode !== "DRY_RUN") {
 		try {
 			const finalizedReport = finalizeReport(report);
-			const finalizedDecision = finalizeDecision({
-				...decision,
-				acceptanceReportLocation: `data/acceptance-reports/${editionId}_${finalizedReport.reportId}.json`,
-			});
-
 			const reportResult = await persistAcceptanceReport(
 				finalizedReport,
 				options.outputDir,
 			);
+			const projectRoot = join(__dirname, "..");
+			const finalizedDecision = finalizeDecision({
+				...decision,
+				acceptanceReportLocation: relative(
+					projectRoot,
+					reportResult.reportPath,
+				),
+			});
 			const decisionResult = await persistAcceptanceDecision(
 				finalizedDecision,
 				options.outputDir,
@@ -1038,6 +1041,7 @@ async function main(): Promise<void> {
 			decisionPath = decisionResult.decisionPath;
 
 			// Update report with persistence info
+			report.contentHash = reportResult.contentHash;
 			report.persistenceReadback = {
 				persisted: true,
 				readbackVerified: true,

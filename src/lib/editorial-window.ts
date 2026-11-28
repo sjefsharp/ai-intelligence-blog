@@ -17,6 +17,7 @@ import {
 	editionLockPath,
 	readEditionLock,
 } from "./workflow-orchestrator/edition-lock.js";
+import { fencedWrite } from "./workflow-orchestrator/write-fence.js";
 
 /** IANA timezone identifier for Amsterdam (handles DST automatically) */
 export const EDITORIAL_TIMEZONE = "Europe/Amsterdam";
@@ -326,85 +327,92 @@ export async function validateKnowledgeRegisters(input: {
 	llmClient?: any;
 }): Promise<{
 	"knowledge-register-status": any;
+	outputArtifacts: {
+		artifactId: string;
+		path: string;
+		description: string;
+		required: boolean;
+	}[];
 }> {
-	const { readFileSync, existsSync } = await import("fs");
-	const { join } = await import("path");
-
 	const registers = {
 		thesaurus: { exists: false, valid: false, entries: 0 },
 		architecturePrinciples: { exists: false, valid: false, entries: 0 },
 		bookDelta: { exists: false, valid: false, entries: 0 },
 	};
 
-	// Check thesaurus
-	const thesaurusPath = join(
-		process.cwd(),
-		"data",
-		"thesaurus",
-		"thesaurus-artifact.json",
-	);
-	if (existsSync(thesaurusPath)) {
-		try {
-			const content = readFileSync(thesaurusPath, "utf-8");
-			const data = JSON.parse(content);
+	const thesaurusStore = await import("./thesaurus/store.js");
+	try {
+		const artifact = await thesaurusStore.loadThesaurusArtifact();
+		if (artifact) {
 			registers.thesaurus = {
 				exists: true,
 				valid: true,
-				entries: data.entries?.length || 0,
+				entries: artifact.entries.length,
 			};
-		} catch {
-			registers.thesaurus = { exists: true, valid: false, entries: 0 };
 		}
+	} catch {
+		registers.thesaurus = { exists: true, valid: false, entries: 0 };
 	}
 
-	// Check architecture principles
-	const apPath = join(
-		process.cwd(),
-		"data",
-		"architecture-principles",
-		"apr-artifact.json",
-	);
-	if (existsSync(apPath)) {
-		try {
-			const content = readFileSync(apPath, "utf-8");
-			const data = JSON.parse(content);
+	const architecturePrinciplesStore =
+		await import("./architecture-principles/store.js");
+	try {
+		const register = await architecturePrinciplesStore.readRegister();
+		if (register) {
+			const validation =
+				await architecturePrinciplesStore.validateRegister();
 			registers.architecturePrinciples = {
 				exists: true,
-				valid: true,
-				entries: data.principles?.length || 0,
-			};
-		} catch {
-			registers.architecturePrinciples = {
-				exists: true,
-				valid: false,
-				entries: 0,
+				valid: validation.valid,
+				entries: register.principles.length,
 			};
 		}
+	} catch {
+		registers.architecturePrinciples = {
+			exists: true,
+			valid: false,
+			entries: 0,
+		};
 	}
 
-	// Check book delta
-	const bdPath = join(
-		process.cwd(),
-		"data",
-		"book-delta",
-		"book-delta-artifact.json",
-	);
-	if (existsSync(bdPath)) {
-		try {
-			const content = readFileSync(bdPath, "utf-8");
-			const data = JSON.parse(content);
-			registers.bookDelta = {
-				exists: true,
-				valid: true,
-				entries: data.proposals?.length || 0,
-			};
-		} catch {
-			registers.bookDelta = { exists: true, valid: false, entries: 0 };
+	const bookDeltaStore = await import("./book-delta/store.js");
+	try {
+		const artifactStatus =
+			await bookDeltaStore.checkBookDeltaArtifactsExist(
+				input.editionDate,
+			);
+		if (artifactStatus.artifactExists) {
+			try {
+				const artifact = await bookDeltaStore.readBookDeltaArtifact(
+					input.editionDate,
+				);
+				registers.bookDelta = {
+					exists: true,
+					valid: true,
+					entries: artifact.proposals.length,
+				};
+			} catch {
+				registers.bookDelta = {
+					exists: true,
+					valid: false,
+					entries: 0,
+				};
+			}
 		}
+	} catch {
+		registers.bookDelta = { exists: true, valid: false, entries: 0 };
 	}
 
 	return {
 		"knowledge-register-status": registers,
+		outputArtifacts: [
+			{
+				artifactId: "knowledge-register-status",
+				path: "memory://knowledge-register-status",
+				description: "Validation status for each knowledge register",
+				required: true,
+			},
+		],
 	};
 }
 
@@ -475,12 +483,14 @@ export async function initExecutionManifest(input: {
 
 	// Persist manifest
 	const manifestDir = join(process.cwd(), "data", "execution-manifests");
-	mkdirSync(manifestDir, { recursive: true });
 	const manifestPath = join(
 		manifestDir,
 		`${editionId}_${manifestId.slice(0, 8)}.json`,
 	);
-	writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+	await fencedWrite(() => {
+		mkdirSync(manifestDir, { recursive: true });
+		writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+	});
 
 	return {
 		"execution-manifest": manifest,

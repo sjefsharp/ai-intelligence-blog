@@ -23,6 +23,7 @@ import {
 	// Schema values
 	ExecutionManifestSchema,
 	CliOptionsSchema,
+	WorkflowLockSchema,
 } from "./schema.js";
 
 import type {
@@ -53,15 +54,17 @@ import { getEditorialWindow, EDITORIAL_TIMEZONE } from "../editorial-window.js";
 import { createFreeLLMClient, FreeLLMClient } from "../free-llm-client.js";
 import {
 	claimEditionLock,
+	editionLockPath,
 	transitionOwnedEditionLock,
+	withOwnedEditionLock,
 } from "./edition-lock.js";
+import { runWithEditionWriteFence } from "./write-fence.js";
 
 // ============================================================================
 // Constants
 // ============================================================================
 
 const DEFAULT_MANIFEST_DIR = "data/execution-manifests";
-const DEFAULT_EVIDENCE_DIR = "data/evidence-packages";
 const HEARTBEAT_INTERVAL_MS = 30000;
 
 // ============================================================================
@@ -77,14 +80,143 @@ function generateContentHash(data: unknown): string {
 	return `sha256:${crypto.createHash("sha256").update(content).digest("hex")}`;
 }
 
-function computeArtifactHash(filePath: string): Promise<string | null> {
-	return fs
-		.readFile(filePath)
-		.then(
-			(content) =>
-				`sha256:${crypto.createHash("sha256").update(content).digest("hex")}`,
-		)
-		.catch(() => null);
+function hashArtifactContent(content: Buffer | string): string {
+	return `sha256:${crypto.createHash("sha256").update(content).digest("hex")}`;
+}
+
+function matchesArtifactPath(
+	actualPath: string,
+	expectedPath: string,
+): boolean {
+	if (expectedPath.endsWith("/")) {
+		const directoryPath = path.resolve(expectedPath);
+		const relativePath = path.relative(
+			directoryPath,
+			path.resolve(actualPath),
+		);
+		return (
+			relativePath === "" ||
+			(relativePath !== ".." &&
+				!relativePath.startsWith(`..${path.sep}`) &&
+				!path.isAbsolute(relativePath))
+		);
+	}
+
+	const wildcardIndex = expectedPath.indexOf("*");
+	if (wildcardIndex < 0) return actualPath === expectedPath;
+	if (expectedPath.indexOf("*", wildcardIndex + 1) >= 0) return false;
+
+	const expectedSegments = expectedPath.replaceAll("\\", "/").split("/");
+	const actualSegments = actualPath.replaceAll("\\", "/").split("/");
+	if (
+		expectedSegments.length !== actualSegments.length ||
+		actualSegments.some((segment) => segment === "." || segment === "..")
+	)
+		return false;
+
+	const wildcardSegmentIndex = expectedSegments.findIndex((segment) =>
+		segment.includes("*"),
+	);
+	if (wildcardSegmentIndex < 0) return false;
+	const wildcardSegment = expectedSegments[wildcardSegmentIndex];
+	const actualSegment = actualSegments[wildcardSegmentIndex];
+	const localWildcardIndex = wildcardSegment.indexOf("*");
+	const prefix = wildcardSegment.slice(0, localWildcardIndex);
+	const suffix = wildcardSegment.slice(localWildcardIndex + 1);
+	return (
+		expectedSegments.every(
+			(segment, index) =>
+				index === wildcardSegmentIndex ||
+				segment === actualSegments[index],
+		) &&
+		actualSegment.startsWith(prefix) &&
+		actualSegment.endsWith(suffix) &&
+		actualSegment.length > prefix.length + suffix.length
+	);
+}
+
+async function listRegularFiles(directoryPath: string): Promise<string[]> {
+	const entries = await fs.readdir(directoryPath, { withFileTypes: true });
+	entries.sort((left, right) =>
+		left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+	);
+	const filePaths: string[] = [];
+	for (const entry of entries) {
+		const entryPath = path.join(directoryPath, entry.name);
+		if (entry.isSymbolicLink())
+			throw new Error(
+				`Cannot hash symlinked artifact input: ${entryPath}`,
+			);
+		if (entry.isFile()) filePaths.push(entryPath);
+		if (entry.isDirectory())
+			filePaths.push(...(await listRegularFiles(entryPath)));
+	}
+	return filePaths;
+}
+
+/**
+ * Directory inputs use a deterministic manifest of sorted regular files.
+ * Node 22.23.4 lstat/Dirent semantics reject symlinked content.
+ * https://nodejs.org/docs/v22.23.4/api/fs.html
+ */
+async function computeArtifactHash(filePath: string): Promise<string | null> {
+	try {
+		const stats = await fs.lstat(filePath);
+		if (stats.isSymbolicLink()) return null;
+		if (stats.isFile())
+			return hashArtifactContent(await fs.readFile(filePath));
+		if (!stats.isDirectory()) return null;
+
+		const filePaths = await listRegularFiles(filePath);
+		if (filePaths.length === 0) return null;
+		const fileHashes = [];
+		for (const entryPath of filePaths) {
+			const contentHash = await computeArtifactHash(entryPath);
+			if (!contentHash) return null;
+			fileHashes.push({
+				path: path
+					.relative(filePath, entryPath)
+					.split(path.sep)
+					.join("/"),
+				contentHash,
+			});
+		}
+		return hashArtifactContent(JSON.stringify(fileHashes));
+	} catch {
+		return null;
+	}
+}
+
+async function resolveWildcardInputPath(
+	patternPath: string,
+): Promise<string | null> {
+	const patternFilename = path.basename(patternPath);
+	const filenameParts = patternFilename.split("*");
+	if (filenameParts.length !== 2) return null;
+	const [prefix, suffix] = filenameParts;
+	const parentDirectory = path.dirname(patternPath);
+	try {
+		const entries = await fs.readdir(parentDirectory, {
+			withFileTypes: true,
+		});
+		const matches = entries
+			.filter(
+				(entry) =>
+					entry.isFile() &&
+					entry.name.startsWith(prefix) &&
+					entry.name.endsWith(suffix),
+			)
+			.map((entry) => path.join(parentDirectory, entry.name));
+		return matches.length === 1 ? matches[0] : null;
+	} catch {
+		return null;
+	}
+}
+
+function immutableAcquisitionSnapshot(lock: WorkflowLock): WorkflowLock {
+	const snapshot = { ...lock };
+	delete snapshot.lastHeartbeat;
+	return snapshot;
 }
 
 function nowISO(): string {
@@ -98,7 +230,6 @@ function nowISO(): string {
 export class WorkflowOrchestrator {
 	private manifestDir: string;
 	private reportDir: string;
-	private evidenceDir: string;
 	private cliOptions: CliOptions;
 	private manifest: ExecutionManifest | null = null;
 	private lock: WorkflowLock | null = null;
@@ -111,7 +242,6 @@ export class WorkflowOrchestrator {
 		this.manifestDir = cliOptions.outputDir || DEFAULT_MANIFEST_DIR;
 		// Use manifestDir as base for reports to respect --output-dir
 		this.reportDir = path.join(this.manifestDir, "workflow-reports");
-		this.evidenceDir = DEFAULT_EVIDENCE_DIR;
 	}
 
 	// ============================================================================
@@ -132,11 +262,6 @@ export class WorkflowOrchestrator {
 				graphValidation.warnings.join("; "),
 			);
 		}
-
-		// Create directories
-		await fs.mkdir(this.manifestDir, { recursive: true });
-		await fs.mkdir(this.reportDir, { recursive: true });
-		await fs.mkdir(this.evidenceDir, { recursive: true });
 
 		// Initialize LLM client if needed
 		if (this.needsInference()) {
@@ -242,6 +367,28 @@ export class WorkflowOrchestrator {
 		}, HEARTBEAT_INTERVAL_MS);
 	}
 
+	private async assertLockOwnership(): Promise<void> {
+		if (!this.lock) {
+			if (
+				this.cliOptions.mode === "EXECUTE" ||
+				this.cliOptions.mode === "RESUME"
+			) {
+				throw new Error(
+					"CONCURRENT_EXECUTION: This run has no edition lock",
+				);
+			}
+			return;
+		}
+
+		const current = await transitionOwnedEditionLock(this.lock, "HELD");
+		if (!current) {
+			throw new Error(
+				`CONCURRENT_EXECUTION: This run lost ownership of ${this.lock.editionId}`,
+			);
+		}
+		this.lock = current;
+	}
+
 	async releaseLock(
 		finalState: WorkflowLockState = "FREE",
 	): Promise<WorkflowLock | null> {
@@ -325,19 +472,27 @@ export class WorkflowOrchestrator {
 	async persistManifest(): Promise<void> {
 		if (!this.manifest) throw new Error("No manifest to persist");
 
+		this.manifest.contentHash = generateContentHash(this.manifest);
+		if (this.cliOptions.noPersist) return;
+
 		const manifestPath = path.join(
 			this.manifestDir,
 			`${this.manifest.edition.editionId}_${this.manifest.manifestId.slice(0, 8)}.json`,
 		);
 
-		// Update content hash
-		this.manifest.contentHash = generateContentHash(this.manifest);
+		await this.persistUnderEditionFence(async () => {
+			await fs.mkdir(this.manifestDir, { recursive: true });
+			await fs.writeFile(
+				manifestPath,
+				JSON.stringify(this.manifest, null, 2),
+				"utf-8",
+			);
+		});
+	}
 
-		await fs.writeFile(
-			manifestPath,
-			JSON.stringify(this.manifest, null, 2),
-			"utf-8",
-		);
+	private persistUnderEditionFence<T>(publish: () => Promise<T>): Promise<T> {
+		const owner = this.lock;
+		return owner ? withOwnedEditionLock(owner, publish) : publish();
 	}
 
 	async loadManifest(
@@ -403,7 +558,7 @@ export class WorkflowOrchestrator {
 		}
 
 		// Check dependencies
-		const depCheck = this.checkDependencies(stageDef);
+		const depCheck = await this.checkDependencies(stageDef);
 		if (!depCheck.satisfied) {
 			stageRecord.state = "BLOCKED";
 			this.manifest.dependencyOutcomes[stageDef.stageId] = {
@@ -422,6 +577,8 @@ export class WorkflowOrchestrator {
 			reason: "All dependencies satisfied",
 			artifacts: depCheck.artifacts,
 		};
+		stageRecord.inputArtifacts = depCheck.inputs;
+		stageRecord.inputHashes = depCheck.inputHashes;
 
 		// Update stage state
 		stageRecord.state = "RUNNING";
@@ -437,7 +594,10 @@ export class WorkflowOrchestrator {
 
 		try {
 			// Execute the stage
+			await this.assertLockOwnership();
 			const result = await this.runStageModule(stageDef, stageRecord);
+			if (stageDef.stageId !== "wfs_h05_release_lock")
+				await this.assertLockOwnership();
 
 			// Update record with results
 			stageRecord.state = "SUCCEEDED";
@@ -467,38 +627,100 @@ export class WorkflowOrchestrator {
 		}
 	}
 
-	private checkDependencies(stageDef: StageDefinition): {
+	private async checkDependencies(stageDef: StageDefinition): Promise<{
 		satisfied: boolean;
 		reason: string;
 		artifacts: ArtifactRef[];
-	} {
+		inputs: ArtifactRef[];
+		inputHashes: Record<string, string>;
+	}> {
 		if (!this.manifest)
-			return { satisfied: false, reason: "No manifest", artifacts: [] };
+			return {
+				satisfied: false,
+				reason: "No manifest",
+				artifacts: [],
+				inputs: [],
+				inputHashes: {},
+			};
 
 		const artifacts: ArtifactRef[] = [];
 		const missing: string[] = [];
+		const declaredInputs = new Set(
+			[
+				...stageDef.inputContract.requiredArtifacts,
+				...stageDef.inputContract.optionalArtifacts,
+			].map(({ artifactId }) => artifactId),
+		);
+		const inputs = new Map<string, ArtifactRef>();
+		const inputHashes = new Map<string, string>();
 
 		for (const dep of stageDef.dependencies) {
-			if (!dep.required) continue;
-
 			const depRecord = this.manifest.stages.find(
 				(s) => s.stageId === dep.stageId,
 			);
 			if (!depRecord) {
-				missing.push(`${dep.stageId} (no record)`);
+				if (dep.required) missing.push(`${dep.stageId} (no record)`);
 				continue;
 			}
 
 			if (depRecord.state !== "SUCCEEDED") {
-				missing.push(`${dep.stageId} (state: ${depRecord.state})`);
+				if (dep.required)
+					missing.push(`${dep.stageId} (state: ${depRecord.state})`);
 				continue;
 			}
 
-			// Check artifact references
-			for (const artifactRef of dep.artifactRefs || []) {
-				artifacts.push(artifactRef);
-				// In a real implementation, we'd verify the artifact exists
-				// For now, we trust the dependency succeeded
+			artifacts.push(...dep.artifactRefs);
+			for (const output of depRecord.outputArtifacts) {
+				const { artifactId } = output;
+				if (!declaredInputs.has(artifactId)) continue;
+				if (inputs.has(artifactId)) {
+					missing.push(
+						`${artifactId} (multiple predecessor outputs)`,
+					);
+					continue;
+				}
+				const contractInput =
+					stageDef.inputContract.requiredArtifacts.find(
+						(input) => input.artifactId === artifactId,
+					) ??
+					stageDef.inputContract.optionalArtifacts.find(
+						(input) => input.artifactId === artifactId,
+					);
+				const expectedPath = contractInput?.path.replaceAll(
+					"{edition}",
+					this.manifest.edition.editionDate,
+				);
+				if (
+					this.cliOptions.mode !== "PLAN" &&
+					expectedPath &&
+					!expectedPath.startsWith("memory://") &&
+					!matchesArtifactPath(output.path, expectedPath)
+				) {
+					missing.push(
+						`${artifactId} (path differs from required input contract)`,
+					);
+					continue;
+				}
+				if (
+					(this.cliOptions.mode === "EXECUTE" ||
+						this.cliOptions.mode === "RESUME") &&
+					contractInput &&
+					!output.path.startsWith("memory://") &&
+					!Object.hasOwn(depRecord.outputHashes, artifactId)
+				) {
+					missing.push(
+						`${artifactId} (predecessor output hash missing)`,
+					);
+					continue;
+				}
+				const outputHash = depRecord.outputHashes[artifactId];
+				inputs.set(
+					artifactId,
+					outputHash
+						? { ...output, contentHash: outputHash }
+						: output,
+				);
+				if (outputHash) inputHashes.set(artifactId, outputHash);
 			}
 		}
 
@@ -507,13 +729,120 @@ export class WorkflowOrchestrator {
 				satisfied: false,
 				reason: `Missing dependencies: ${missing.join(", ")}`,
 				artifacts,
+				inputs: [],
+				inputHashes: {},
+			};
+		}
+
+		const requiredDependencyOutputs = new Set(
+			stageDef.dependencies
+				.filter((dependency) => dependency.required)
+				.flatMap(
+					(dependency) =>
+						ALL_STAGES.find(
+							(candidate) =>
+								candidate.stageId === dependency.stageId,
+						)
+							?.outputContract.producedArtifacts.filter(
+								(artifact) => artifact.required,
+							)
+							.map((artifact) => artifact.artifactId) ?? [],
+				),
+		);
+		const missingRequiredInputs: string[] = [];
+		for (const contractInput of [
+			...stageDef.inputContract.requiredArtifacts,
+			...stageDef.inputContract.optionalArtifacts,
+		]) {
+			const { artifactId } = contractInput;
+			const isRequired = stageDef.inputContract.requiredArtifacts.some(
+				(input) => input.artifactId === artifactId,
+			);
+			if (inputs.has(artifactId)) continue;
+			if (isRequired && requiredDependencyOutputs.has(artifactId)) {
+				missingRequiredInputs.push(artifactId);
+				continue;
+			}
+
+			const inputPath = contractInput.path.replaceAll(
+				"{edition}",
+				this.manifest.edition.editionDate,
+			);
+			if (this.cliOptions.mode === "PLAN") {
+				inputs.set(artifactId, {
+					artifactId,
+					path: inputPath,
+					required: isRequired,
+				});
+				continue;
+			}
+			if (inputPath.startsWith("memory://")) continue;
+			const resolvedInputPath = inputPath.includes("*")
+				? await resolveWildcardInputPath(inputPath)
+				: inputPath;
+			if (!resolvedInputPath) {
+				if (isRequired) missingRequiredInputs.push(artifactId);
+				continue;
+			}
+			const contentHash = await computeArtifactHash(resolvedInputPath);
+			if (!contentHash) {
+				const isValidationSimulation =
+					this.cliOptions.mode === "VALIDATE" ||
+					this.cliOptions.mode === "DRY_RUN";
+				const hasVirtualDirectoryOutput =
+					isValidationSimulation &&
+					inputPath.endsWith("/") &&
+					stageDef.dependencies.some((dependency) => {
+						const predecessor = this.manifest?.stages.find(
+							(record) => record.stageId === dependency.stageId,
+						);
+						return (
+							predecessor?.state === "SUCCEEDED" &&
+							predecessor.outputArtifacts.some((output) =>
+								matchesArtifactPath(output.path, inputPath),
+							)
+						);
+					});
+				if (isRequired && hasVirtualDirectoryOutput) {
+					inputs.set(artifactId, {
+						artifactId,
+						path: inputPath,
+						required: true,
+					});
+					continue;
+				}
+				if (isRequired) missingRequiredInputs.push(artifactId);
+				continue;
+			}
+			inputs.set(artifactId, {
+				artifactId,
+				path: resolvedInputPath,
+				required: isRequired,
+				contentHash,
+			});
+			inputHashes.set(artifactId, contentHash);
+		}
+		if (missingRequiredInputs.length > 0) {
+			return {
+				satisfied: false,
+				reason: `Missing required input artifact: ${missingRequiredInputs.join(", ")}`,
+				artifacts,
+				inputs: [],
+				inputHashes: {},
 			};
 		}
 
 		return {
 			satisfied: true,
 			reason: "All dependencies satisfied",
-			artifacts,
+			artifacts: [
+				...artifacts.filter(
+					({ artifactId }) => !inputs.has(artifactId),
+				),
+				...inputs.values(),
+			],
+			inputs: [...inputs.values()],
+			inputHashes: Object.fromEntries(inputHashes),
 		};
 	}
 
@@ -558,6 +887,7 @@ export class WorkflowOrchestrator {
 			result = await this.planStage(stageDef, input);
 		} else {
 			// Execute mode: load module and run actual stage
+			await this.verifyRecordedInputHashes(stageRecord);
 			const module = await this.loadStageModule(stageDef.modulePath);
 			const entryPoint = module[stageDef.entryPoint];
 			if (!entryPoint) {
@@ -565,7 +895,76 @@ export class WorkflowOrchestrator {
 					`Entry point ${stageDef.entryPoint} not found in ${stageDef.modulePath}`,
 				);
 			}
-			result = await entryPoint(input);
+			await this.assertLockOwnership();
+			const owner = this.lock;
+			result = owner
+				? await runWithEditionWriteFence(
+						(publish) => withOwnedEditionLock(owner, publish),
+						() => entryPoint(input),
+					)
+				: await entryPoint(input);
+		}
+
+		if (
+			stageDef.stageId === "wfs_a05_acquire_lock" &&
+			(this.cliOptions.mode === "EXECUTE" ||
+				this.cliOptions.mode === "RESUME")
+		) {
+			const acquisition = WorkflowLockSchema.safeParse(
+				result["workflow-lock"],
+			);
+			const artifact = result.outputArtifacts?.find(
+				(item: ArtifactRef) => item.artifactId === "workflow-lock",
+			);
+			if (
+				!acquisition.success ||
+				!artifact ||
+				!this.manifest ||
+				artifact.path !== editionLockPath(acquisition.data.editionId)
+			) {
+				throw new Error(
+					"A05 did not return a verifiable lock acquisition",
+				);
+			}
+
+			const snapshotPath = `${artifact.path}.owner-${acquisition.data.lockId}.json`;
+			const acquisitionSnapshot = immutableAcquisitionSnapshot(
+				acquisition.data,
+			);
+			try {
+				await this.persistUnderEditionFence(() =>
+					fs.writeFile(
+						snapshotPath,
+						JSON.stringify(acquisitionSnapshot, null, 2),
+						{ encoding: "utf8", flag: "wx" },
+					),
+				);
+			} catch (error) {
+				if (
+					!(error instanceof Error) ||
+					!("code" in error) ||
+					error.code !== "EEXIST"
+				)
+					throw error;
+				const persisted = WorkflowLockSchema.parse(
+					JSON.parse(await fs.readFile(snapshotPath, "utf8")),
+				);
+				if (
+					persisted.lastHeartbeat !== undefined ||
+					JSON.stringify(persisted) !==
+						JSON.stringify(acquisitionSnapshot)
+				) {
+					throw new Error(
+						"A05 acquisition snapshot conflicts with the current acquisition",
+					);
+				}
+			}
+			result.outputArtifacts = result.outputArtifacts.map(
+				(item: ArtifactRef) =>
+					item.artifactId === "workflow-lock"
+						? { ...item, path: snapshotPath }
+						: item,
+			);
 		}
 
 		// Validate outputs against contract
@@ -573,13 +972,31 @@ export class WorkflowOrchestrator {
 			stageDef,
 			result,
 		);
-
-		// Compute hashes
+		const missingRequiredOutputs = validationResults
+			.filter(
+				(validation) =>
+					validation.rule.startsWith("artifact_") &&
+					!validation.passed,
+			)
+			.map((validation) =>
+				validation.rule.replace(/^artifact_(.*)_produced$/, "$1"),
+			);
+		if (missingRequiredOutputs.length > 0) {
+			throw new Error(
+				`Required output artifacts not produced: ${missingRequiredOutputs.join(", ")}`,
+			);
+		}
+		// Only execution modes produce verifiable artifact hashes.
 		const outputHashes: Record<string, string> = {};
-		for (const artifact of result.outputArtifacts || []) {
-			if (artifact.path && !artifact.path.startsWith("memory://")) {
-				const hash = await computeArtifactHash(artifact.path);
-				if (hash) outputHashes[artifact.artifactId] = hash;
+		if (
+			this.cliOptions.mode === "EXECUTE" ||
+			this.cliOptions.mode === "RESUME"
+		) {
+			for (const artifact of result.outputArtifacts || []) {
+				if (artifact.path && !artifact.path.startsWith("memory://")) {
+					const hash = await computeArtifactHash(artifact.path);
+					if (hash) outputHashes[artifact.artifactId] = hash;
+				}
 			}
 		}
 
@@ -590,6 +1007,28 @@ export class WorkflowOrchestrator {
 			validationResults,
 			checkpointId,
 		};
+	}
+
+	private async verifyRecordedInputHashes(
+		stageRecord: StageExecutionRecord,
+	): Promise<void> {
+		for (const {
+			artifactId,
+			path: artifactPath,
+		} of stageRecord.inputArtifacts) {
+			if (!Object.hasOwn(stageRecord.inputHashes, artifactId)) continue;
+			const actualHash = await computeArtifactHash(artifactPath);
+			if (actualHash === null) {
+				throw new Error(
+					`Input validation failed for ${artifactId}: file is missing or unreadable`,
+				);
+			}
+			if (actualHash !== stageRecord.inputHashes[artifactId]) {
+				throw new Error(
+					`Input validation failed for ${artifactId}: file hash differs from predecessor output`,
+				);
+			}
+		}
 	}
 
 	private async loadStageModule(modulePath: string): Promise<any> {
@@ -659,7 +1098,7 @@ export class WorkflowOrchestrator {
 			stageDef.outputContract.producedArtifacts.map((a) => ({
 				...a,
 				path: a.path
-					.replace("{edition}", input.editionDate || "YYYY-MM-DD")
+					.replaceAll("{edition}", input.editionDate || "YYYY-MM-DD")
 					.replace("editions/edition_${edition}", editionPath)
 					.replace("editions/edition_{edition}", editionPath),
 			}));
@@ -908,6 +1347,9 @@ export class WorkflowOrchestrator {
 			await this.acquireLock(editionContext);
 		}
 
+		let report: WorkflowReport | undefined;
+		let workflowFailed = false;
+		let workflowError: unknown;
 		try {
 			// Create or load manifest
 			if (
@@ -934,6 +1376,7 @@ export class WorkflowOrchestrator {
 			const stagesToRun = this.getStagesToRun();
 
 			for (const stageDef of stagesToRun) {
+				await this.assertLockOwnership();
 				// Check if stage should be skipped
 				if (this.cliOptions.skipStages.includes(stageDef.stageId)) {
 					console.log(
@@ -978,20 +1421,32 @@ export class WorkflowOrchestrator {
 			await this.persistManifest();
 
 			// Generate report
-			const report = await this.generateReport();
+			report = await this.generateReport();
 			await this.persistReport(report);
+		} catch (error) {
+			workflowFailed = true;
+			workflowError = error;
+		}
 
-			return report;
-		} finally {
-			// Release lock
-			if (this.lock) {
+		if (this.lock) {
+			try {
 				await this.releaseLock(
 					this.manifest?.overallOutcome === "SUCCESS"
 						? "FREE"
 						: "STALE",
 				);
+			} catch (cleanupError) {
+				if (!workflowFailed) throw cleanupError;
+				console.error(
+					"Workflow cleanup also failed after the primary error:",
+					cleanupError,
+				);
 			}
 		}
+
+		if (workflowFailed) throw workflowError;
+		if (!report) throw new Error("Workflow completed without a report");
+		return report;
 	}
 
 	private getDefaultEditionDate(): string {
@@ -1269,10 +1724,9 @@ export class WorkflowOrchestrator {
 		stageDef: StageDefinition,
 		stageRecord: StageExecutionRecord,
 	): Promise<void> {
-		if (!this.manifest) return;
+		if (!this.manifest || this.cliOptions.noPersist) return;
 
 		const checkpointDir = path.join(this.manifestDir, "checkpoints");
-		await fs.mkdir(checkpointDir, { recursive: true });
 
 		const checkpoint = {
 			checkpointId,
@@ -1297,11 +1751,14 @@ export class WorkflowOrchestrator {
 			`${this.manifest.edition.editionId}_${checkpointId}.json`,
 		);
 
-		await fs.writeFile(
-			checkpointPath,
-			JSON.stringify(checkpoint, null, 2),
-			"utf-8",
-		);
+		await this.persistUnderEditionFence(async () => {
+			await fs.mkdir(checkpointDir, { recursive: true });
+			await fs.writeFile(
+				checkpointPath,
+				JSON.stringify(checkpoint, null, 2),
+				"utf-8",
+			);
+		});
 
 		// Add to manifest checkpoints
 		this.manifest.checkpoints.push(checkpoint);
@@ -1349,15 +1806,20 @@ export class WorkflowOrchestrator {
 	}
 
 	async persistReport(report: WorkflowReport): Promise<void> {
+		if (this.cliOptions.noPersist) return;
+
 		const reportPath = path.join(
 			this.reportDir,
 			`${report.editionId}_${report.reportId.slice(0, 8)}.json`,
 		);
-		await fs.writeFile(
-			reportPath,
-			JSON.stringify(report, null, 2),
-			"utf-8",
-		);
+		await this.persistUnderEditionFence(async () => {
+			await fs.mkdir(this.reportDir, { recursive: true });
+			await fs.writeFile(
+				reportPath,
+				JSON.stringify(report, null, 2),
+				"utf-8",
+			);
+		});
 		console.log(`Report persisted: ${reportPath}`);
 	}
 

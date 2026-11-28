@@ -714,6 +714,62 @@ describe("Editorial Selection — Persistence & Idempotency", () => {
 			result.manifest.contentHash,
 		);
 	});
+
+	it("does not persist a workflow manifest after its lock is replaced", async () => {
+		const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const { claimEditionLock, withOwnedEditionLock } =
+			await import("../workflow-orchestrator/edition-lock.js");
+		const { runWithEditionWriteFence } =
+			await import("../workflow-orchestrator/write-fence.js");
+		const originalWorkingDirectory = process.cwd();
+		const testRoot = await mkdtemp(
+			join(tmpdir(), "editorial-selection-write-fence-"),
+		);
+
+		try {
+			process.chdir(testRoot);
+			const edition = combinedEdition();
+			const editionId = `edition_${edition.editionDate}`;
+			const owner = await claimEditionLock(editionId, false);
+			const store = createEditorialSelectionStore(
+				"data/editorial-selection",
+			);
+			const saveManifest = store.saveManifest.bind(store);
+			let signalSaveStarted!: () => void;
+			let allowSave!: () => void;
+			const saveStarted = new Promise<void>((resolve) => {
+				signalSaveStarted = resolve;
+			});
+			const savePermission = new Promise<void>((resolve) => {
+				allowSave = resolve;
+			});
+			store.saveManifest = async (manifest) => {
+				signalSaveStarted();
+				await savePermission;
+				return saveManifest(manifest);
+			};
+
+			const staleExecution = runWithEditionWriteFence(
+				(publish) => withOwnedEditionLock(owner, publish),
+				() => run(edition, { store, persist: true }),
+			);
+
+			await saveStarted;
+			await claimEditionLock(editionId, true);
+			allowSave();
+
+			await expect(staleExecution).rejects.toThrow(
+				"CONCURRENT_EXECUTION",
+			);
+			await expect(
+				readdir(join(testRoot, "data/editorial-selection")),
+			).rejects.toMatchObject({ code: "ENOENT" });
+		} finally {
+			process.chdir(originalWorkingDirectory);
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
 });
 
 // ============================================================================

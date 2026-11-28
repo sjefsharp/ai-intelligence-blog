@@ -163,7 +163,7 @@ OPTIONS:
   -o, --output-dir PATH     Output directory for manifests, reports, locks
   -v, --verbose             Verbose output
   --dry-run                 Alias for --mode DRY_RUN
-  --no-persist              Don't persist manifests and reports (for testing)
+  --no-persist              Don't persist workflow manifests, checkpoints, or reports
   --skip-stages IDs         Comma-separated stage IDs to skip
   --only-stages IDs         Comma-separated stage IDs to run exclusively
   --max-parallelism N       Max concurrent model calls (default: 1)

@@ -26,7 +26,11 @@ import { createWorkflowOrchestrator, WorkflowOrchestrator } from "./engine.js";
 import { fencedWrite } from "./write-fence.js";
 import { aggregateEvidence, releaseLock } from "./phases/phase-h.js";
 import { ALL_STAGES, getStageById } from "./graph.js";
-import { CliOptionsSchema, type EditionContext } from "./schema.js";
+import {
+	CliOptionsSchema,
+	type EditionContext,
+	type ExecutionManifest,
+} from "./schema.js";
 
 const editionDate = "2026-11-20";
 const editionId = `edition_${editionDate}`;
@@ -49,6 +53,26 @@ function editionContext(): EditionContext {
 		},
 		windowResolvedAt: window.end,
 	};
+}
+
+type PredecessorOutput = {
+	stageId: string;
+	artifactId: string;
+	path: string;
+};
+
+function markPredecessorStagesSucceeded(
+	manifest: ExecutionManifest,
+	predecessorOutputs: readonly PredecessorOutput[],
+): void {
+	for (const output of predecessorOutputs) {
+		const record = manifest.stages.find(
+			(stageRecord) => stageRecord.stageId === output.stageId,
+		);
+		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
+		record.state = "SUCCEEDED";
+		record.outputArtifacts.push({ ...output, required: true });
+	}
 }
 
 beforeEach(async () => {
@@ -1119,14 +1143,7 @@ it("binds G04 registers from their persisted producer paths", async () => {
 			path: `data/book-delta/${editionDate}/book-delta-artifact.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_g04_validate_knowledge_state");
@@ -1325,14 +1342,7 @@ it("binds D02 inputs from the selection and omission producers", async () => {
 			path: `data/fact-dossiers/edition_${editionDate}.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_d02_validate_selection_completeness");
@@ -1376,14 +1386,7 @@ it("binds E01 inputs from resolved selection and evidence producers", async () =
 			path: `data/historical-regression/${editionDate}_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_e01_generate_nl_newsletter");
@@ -1428,14 +1431,7 @@ it("binds E02 inputs from resolved selection and evidence producers", async () =
 			path: `data/historical-regression/${editionDate}_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_e02_generate_nl_listening");
@@ -1480,14 +1476,7 @@ it("binds E02b inputs from resolved selection and evidence producers", async () 
 			path: `data/historical-regression/${editionDate}_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_e02b_generate_research_audit");
@@ -1542,14 +1531,7 @@ it("binds E03 inputs from publication and evidence producers", async () => {
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_e03_generate_en_articles");
@@ -1599,14 +1581,7 @@ it("binds E04 producer inputs and resolves every edition placeholder", async () 
 			path: `editions/edition_${editionDate}/canonical/publication.md`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const dutchListening = getStageById("wfs_e02_generate_nl_listening");
@@ -1665,14 +1640,7 @@ it("binds E05 inputs from resolved evidence producers", async () => {
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_e05_generate_visuals");
@@ -1726,14 +1694,7 @@ it("binds E06 research-audit input from its producer stage", async () => {
 			path: `editions/edition_${editionDate}/derivatives/english-listening/narrative.md`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_e06_validate_publication_artifacts");
@@ -1780,14 +1741,7 @@ it("binds F01 inputs from listening and repaired evidence producers", async () =
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_f01_q1q10_evaluation");
@@ -1837,14 +1791,7 @@ it("binds F02 inputs from listening and repaired evidence producers", async () =
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_f02_audio_ag_evaluation");
@@ -1900,14 +1847,7 @@ it("binds F03 inputs from publication, audit, and repaired dossier producers", a
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_f03_readable_quality_evaluation");
@@ -1953,14 +1893,7 @@ it("binds F04 publication input from the newsletter producer", async () => {
 			path: `editions/edition_${editionDate}/canonical/publication.md`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_f04_visualization_accessibility");
@@ -2029,14 +1962,7 @@ it("binds F05 repair inputs from quality and publication producers", async () =>
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts = [{ ...output, required: true }];
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_f05_bounded_repairs");
@@ -2135,14 +2061,7 @@ it("binds H01 publication inputs from their registered producers", async () => {
 			path: "memory://publication-validation-report",
 		},
 	];
-	for (const output of predecessorOutputs) {
-		const record = manifest.stages.find(
-			(stageRecord) => stageRecord.stageId === output.stageId,
-		);
-		if (!record) throw new Error(`Missing predecessor ${output.stageId}`);
-		record.state = "SUCCEEDED";
-		record.outputArtifacts.push({ ...output, required: true });
-	}
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
 	await engine.persistManifest();
 
 	const stage = getStageById("wfs_h01_assemble_canonical_documents");

@@ -126,6 +126,36 @@ describe("Workflow checkpoint lock fencing", () => {
 	});
 });
 
+async function createValidationWorkflowWithPredecessors(
+	predecessorOutputs: readonly PredecessorOutput[],
+): Promise<WorkflowOrchestrator> {
+	const validationEngine = new WorkflowOrchestrator(
+		CliOptionsSchema.parse({
+			mode: "VALIDATE",
+			outputDir: join(root, "manifests"),
+		}),
+	);
+	engine = validationEngine;
+	await mkdir(join(root, "manifests"), { recursive: true });
+	const manifest = await validationEngine.createManifest(editionContext());
+	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
+	await validationEngine.persistManifest();
+	return validationEngine;
+}
+
+async function executeValidationStageWithPredecessors(
+	stageIdentifier: string,
+	predecessorOutputs: readonly PredecessorOutput[],
+) {
+	const validationEngine =
+		await createValidationWorkflowWithPredecessors(predecessorOutputs);
+	const stage = getStageById(stageIdentifier);
+	if (!stage) throw new Error(`Stage ${stageIdentifier} is not registered`);
+	const result = await validationEngine.executeStage(stage);
+	expect(result.state).toBe("SUCCEEDED");
+	return result;
+}
+
 describe("Workflow output directory initialization", () => {
 	it("defers output directory creation until a persistence write", async () => {
 		const outputDir = join(root, "deferred-output");
@@ -1118,14 +1148,6 @@ it("binds artifacts from successful optional knowledge stages", async () => {
 });
 
 it("binds G04 registers from their persisted producer paths", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_g01_thesaurus_evaluation",
@@ -1143,14 +1165,10 @@ it("binds G04 registers from their persisted producer paths", async () => {
 			path: `data/book-delta/${editionDate}/book-delta-artifact.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_g04_validate_knowledge_state");
-	if (!stage) throw new Error("G04 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_g04_validate_knowledge_state",
+		predecessorOutputs,
+	);
 	expect(result.inputArtifacts.map((artifact) => artifact.path)).toEqual(
 		expect.arrayContaining(predecessorOutputs.map((output) => output.path)),
 	);
@@ -1322,14 +1340,6 @@ it("satisfies a validation-only directory input from predecessor outputs", async
 });
 
 it("binds D02 inputs from the selection and omission producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_d01_editorial_selection",
@@ -1342,14 +1352,10 @@ it("binds D02 inputs from the selection and omission producers", async () => {
 			path: `data/fact-dossiers/edition_${editionDate}.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_d02_validate_selection_completeness");
-	if (!stage) throw new Error("D02 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_d02_validate_selection_completeness",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1361,14 +1367,6 @@ it("binds D02 inputs from the selection and omission producers", async () => {
 });
 
 it("binds E01 inputs from resolved selection and evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_d03_resolve_editorial_dependencies",
@@ -1386,14 +1384,10 @@ it("binds E01 inputs from resolved selection and evidence producers", async () =
 			path: `data/historical-regression/${editionDate}_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_e01_generate_nl_newsletter");
-	if (!stage) throw new Error("E01 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_e01_generate_nl_newsletter",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1406,14 +1400,6 @@ it("binds E01 inputs from resolved selection and evidence producers", async () =
 });
 
 it("binds E02 inputs from resolved selection and evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_d03_resolve_editorial_dependencies",
@@ -1431,14 +1417,10 @@ it("binds E02 inputs from resolved selection and evidence producers", async () =
 			path: `data/historical-regression/${editionDate}_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_e02_generate_nl_listening");
-	if (!stage) throw new Error("E02 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_e02_generate_nl_listening",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1451,14 +1433,6 @@ it("binds E02 inputs from resolved selection and evidence producers", async () =
 });
 
 it("binds E02b inputs from resolved selection and evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_d03_resolve_editorial_dependencies",
@@ -1476,14 +1450,10 @@ it("binds E02b inputs from resolved selection and evidence producers", async () 
 			path: `data/historical-regression/${editionDate}_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_e02b_generate_research_audit");
-	if (!stage) throw new Error("E02b is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_e02b_generate_research_audit",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1496,14 +1466,6 @@ it("binds E02b inputs from resolved selection and evidence producers", async () 
 });
 
 it("binds E03 inputs from publication and evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e01_generate_nl_newsletter",
@@ -1531,14 +1493,10 @@ it("binds E03 inputs from publication and evidence producers", async () => {
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_e03_generate_en_articles");
-	if (!stage) throw new Error("E03 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_e03_generate_en_articles",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1551,14 +1509,6 @@ it("binds E03 inputs from publication and evidence producers", async () => {
 });
 
 it("binds E04 producer inputs and resolves every edition placeholder", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_d03_resolve_editorial_dependencies",
@@ -1581,8 +1531,7 @@ it("binds E04 producer inputs and resolves every edition placeholder", async () 
 			path: `editions/edition_${editionDate}/canonical/publication.md`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
+	await createValidationWorkflowWithPredecessors(predecessorOutputs);
 
 	const dutchListening = getStageById("wfs_e02_generate_nl_listening");
 	if (!dutchListening) throw new Error("E02 is not registered");
@@ -1610,14 +1559,6 @@ it("binds E04 producer inputs and resolves every edition placeholder", async () 
 });
 
 it("binds E05 inputs from resolved evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e01_generate_nl_newsletter",
@@ -1640,14 +1581,10 @@ it("binds E05 inputs from resolved evidence producers", async () => {
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_e05_generate_visuals");
-	if (!stage) throw new Error("E05 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_e05_generate_visuals",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1659,14 +1596,6 @@ it("binds E05 inputs from resolved evidence producers", async () => {
 });
 
 it("binds E06 research-audit input from its producer stage", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e01_generate_nl_newsletter",
@@ -1694,14 +1623,10 @@ it("binds E06 research-audit input from its producer stage", async () => {
 			path: `editions/edition_${editionDate}/derivatives/english-listening/narrative.md`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_e06_validate_publication_artifacts");
-	if (!stage) throw new Error("E06 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_e06_validate_publication_artifacts",
+		predecessorOutputs,
+	);
 	expect(result.inputArtifacts).toContainEqual(
 		expect.objectContaining({
 			artifactId: "research-audit-md",
@@ -1711,14 +1636,6 @@ it("binds E06 research-audit input from its producer stage", async () => {
 });
 
 it("binds F01 inputs from listening and repaired evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e02_generate_nl_listening",
@@ -1741,14 +1658,10 @@ it("binds F01 inputs from listening and repaired evidence producers", async () =
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_f01_q1q10_evaluation");
-	if (!stage) throw new Error("F01 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_f01_q1q10_evaluation",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1761,14 +1674,6 @@ it("binds F01 inputs from listening and repaired evidence producers", async () =
 });
 
 it("binds F02 inputs from listening and repaired evidence producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e02_generate_nl_listening",
@@ -1791,14 +1696,10 @@ it("binds F02 inputs from listening and repaired evidence producers", async () =
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_f02_audio_ag_evaluation");
-	if (!stage) throw new Error("F02 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_f02_audio_ag_evaluation",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1812,14 +1713,6 @@ it("binds F02 inputs from listening and repaired evidence producers", async () =
 });
 
 it("binds F03 inputs from publication, audit, and repaired dossier producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e01_generate_nl_newsletter",
@@ -1847,14 +1740,10 @@ it("binds F03 inputs from publication, audit, and repaired dossier producers", a
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_f03_readable_quality_evaluation");
-	if (!stage) throw new Error("F03 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_f03_readable_quality_evaluation",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1868,14 +1757,6 @@ it("binds F03 inputs from publication, audit, and repaired dossier producers", a
 });
 
 it("binds F04 publication input from the newsletter producer", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e05_generate_visuals",
@@ -1893,28 +1774,16 @@ it("binds F04 publication input from the newsletter producer", async () => {
 			path: `editions/edition_${editionDate}/canonical/publication.md`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_f04_visualization_accessibility");
-	if (!stage) throw new Error("F04 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_f04_visualization_accessibility",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(expect.arrayContaining(["visual-assets", "newsletter-md"]));
 });
 
 it("binds F05 repair inputs from quality and publication producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_f01_q1q10_evaluation",
@@ -1962,14 +1831,10 @@ it("binds F05 repair inputs from quality and publication producers", async () =>
 			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_f05_bounded_repairs");
-	if (!stage) throw new Error("F05 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_f05_bounded_repairs",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(
@@ -1986,14 +1851,6 @@ it("binds F05 repair inputs from quality and publication producers", async () =>
 });
 
 it("binds H01 publication inputs from their registered producers", async () => {
-	engine = new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "VALIDATE",
-			outputDir: join(root, "manifests"),
-		}),
-	);
-	await mkdir(join(root, "manifests"), { recursive: true });
-	const manifest = await engine.createManifest(editionContext());
 	const predecessorOutputs = [
 		{
 			stageId: "wfs_e01_generate_nl_newsletter",
@@ -2061,14 +1918,10 @@ it("binds H01 publication inputs from their registered producers", async () => {
 			path: "memory://publication-validation-report",
 		},
 	];
-	markPredecessorStagesSucceeded(manifest, predecessorOutputs);
-	await engine.persistManifest();
-
-	const stage = getStageById("wfs_h01_assemble_canonical_documents");
-	if (!stage) throw new Error("H01 is not registered");
-	const result = await engine.executeStage(stage);
-
-	expect(result.state).toBe("SUCCEEDED");
+	const result = await executeValidationStageWithPredecessors(
+		"wfs_h01_assemble_canonical_documents",
+		predecessorOutputs,
+	);
 	expect(
 		result.inputArtifacts.map((artifact) => artifact.artifactId),
 	).toEqual(

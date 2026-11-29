@@ -1,11 +1,14 @@
 import {
 	mkdir,
 	mkdtemp,
+	rename,
 	readFile,
 	readdir,
 	rm,
+	symlink,
 	writeFile,
 } from "node:fs/promises";
+import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -661,6 +664,52 @@ it("keeps the A05 acquisition artifact hash stable after H05 releases the live l
 	await expect(
 		readEditionLock(join(root, editionLockPath(editionId))),
 	).resolves.toMatchObject({ lockId: owner.lockId, state: "FREE" });
+});
+
+it("rejects an artifact replaced by a symlink during output hashing", async () => {
+	engine = new WorkflowOrchestrator(
+		CliOptionsSchema.parse({
+			mode: "EXECUTE",
+			outputDir: join(root, "manifests"),
+		}),
+	);
+	const owner = await engine.acquireLock(editionContext());
+	await mkdir(join(root, "manifests"), { recursive: true });
+	const manifest = await engine.createManifest(editionContext());
+	const editionResolution = manifest.stages.find(
+		(stage) => stage.stageId === "wfs_a01_resolve_edition",
+	);
+	if (!editionResolution) throw new Error("Missing A01 fixture record");
+	editionResolution.state = "SUCCEEDED";
+	await engine.persistManifest();
+
+	const acquireStage = getStageById("wfs_a05_acquire_lock");
+	if (!acquireStage) throw new Error("Missing registered A05 stage");
+	const snapshotPath = `${editionLockPath(editionId)}.owner-${owner.lockId}.json`;
+	const originalSnapshotPath = `${snapshotPath}.original`;
+	const untrustedPath = join(root, "untrusted-output.json");
+	await writeFile(untrustedPath, "untrusted replacement\n");
+	let replaced = false;
+	const originalLstat = fs.lstat.bind(fs);
+	const lstatSpy = vi.spyOn(fs, "lstat").mockImplementation(async (path) => {
+		const stats = await originalLstat(path);
+		if (path === snapshotPath && stats.isFile() && !replaced) {
+			await rename(snapshotPath, originalSnapshotPath);
+			await symlink(untrustedPath, snapshotPath);
+			replaced = true;
+		}
+		return stats;
+	});
+	let result;
+	try {
+		result = await engine.executeStage(acquireStage);
+	} finally {
+		lstatSpy.mockRestore();
+	}
+
+	expect(replaced).toBe(true);
+	expect(result.outputHashes["workflow-lock"]).toBeUndefined();
+	expect((await fs.lstat(snapshotPath)).isSymbolicLink()).toBe(true);
 });
 
 it("persists a stage-local fenced write before H05 releases the lock", async () => {

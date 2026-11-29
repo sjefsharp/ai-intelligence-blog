@@ -6,7 +6,7 @@
  * resource governance, and safe resumption.
  */
 
-import { promises as fs } from "fs";
+import { constants as fsConstants, promises as fs } from "fs";
 import path from "path";
 import crypto from "crypto";
 import { Temporal } from "@js-temporal/polyfill";
@@ -154,6 +154,40 @@ async function listRegularFiles(directoryPath: string): Promise<string[]> {
 	return filePaths;
 }
 
+async function hashRegularFile(
+	filePath: string,
+	initialStats: Awaited<ReturnType<typeof fs.lstat>>,
+): Promise<string | null> {
+	// Hash the opened file; O_NOFOLLOW and the inode check reject path swaps.
+	// See the Node 22.23.4 fs API: https://nodejs.org/docs/v22.23.4/api/fs.html
+	const fileHandle = await fs.open(
+		filePath,
+		fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0),
+	);
+	try {
+		const openedStats = await fileHandle.stat();
+		if (
+			!openedStats.isFile() ||
+			openedStats.dev !== initialStats.dev ||
+			openedStats.ino !== initialStats.ino
+		)
+			return null;
+
+		const pathStats = await fs.lstat(filePath);
+		if (
+			!pathStats.isFile() ||
+			pathStats.isSymbolicLink() ||
+			pathStats.dev !== openedStats.dev ||
+			pathStats.ino !== openedStats.ino
+		)
+			return null;
+
+		return hashArtifactContent(await fileHandle.readFile());
+	} finally {
+		await fileHandle.close();
+	}
+}
+
 /**
  * Directory inputs use a deterministic manifest of sorted regular files.
  * Node 22.23.4 lstat/Dirent semantics reject symlinked content.
@@ -163,8 +197,7 @@ async function computeArtifactHash(filePath: string): Promise<string | null> {
 	try {
 		const stats = await fs.lstat(filePath);
 		if (stats.isSymbolicLink()) return null;
-		if (stats.isFile())
-			return hashArtifactContent(await fs.readFile(filePath));
+		if (stats.isFile()) return await hashRegularFile(filePath, stats);
 		if (!stats.isDirectory()) return null;
 
 		const filePaths = await listRegularFiles(filePath);

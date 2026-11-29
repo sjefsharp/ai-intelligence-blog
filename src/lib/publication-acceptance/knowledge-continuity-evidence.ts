@@ -87,15 +87,36 @@ function readJson(path: string): Record<string, unknown> | null {
 	}
 }
 
-/** Find the single most recent file matching a prefix in a directory. */
-function findLatestFile(dir: string, prefix: string): string | null {
+/** Find the most recent matching record by its persisted timestamp. */
+function findLatestFile(
+	dir: string,
+	prefix: string,
+	timestampField: "evaluatedAt" | "generatedAt",
+): string | null {
 	try {
-		const matches = readdirSync(dir)
-			.filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
-			.sort();
-		return matches.length > 0
-			? join(dir, matches[matches.length - 1])
-			: null;
+		const matchingFiles = readdirSync(dir).filter(
+			(filename) =>
+				filename.startsWith(prefix) && filename.endsWith(".json"),
+		);
+		const matches = matchingFiles.flatMap((filename) => {
+			const timestamp = readJson(join(dir, filename))?.[timestampField];
+			if (
+				typeof timestamp !== "string" ||
+				!Number.isFinite(Date.parse(timestamp))
+			)
+				return [];
+			return [{ filename, timestamp }];
+		});
+		if (matches.length === 0 || matches.length !== matchingFiles.length)
+			return null;
+
+		matches.sort(
+			(left, right) =>
+				Date.parse(left.timestamp) - Date.parse(right.timestamp) ||
+				left.filename.localeCompare(right.filename, "en"),
+		);
+		const latestMatch = matches.at(-1);
+		return latestMatch ? join(dir, latestMatch.filename) : null;
 	} catch {
 		return null;
 	}
@@ -109,7 +130,11 @@ function readEditionEvaluation<T extends z.infer<typeof evaluationMetadata>>(
 	schema: z.ZodType<T>,
 ): { path: string; record: T } | null {
 	const editionId = `edition_${editionDate}`;
-	const path = findLatestFile(directory, `${editionId}_${kind}_`);
+	const path = findLatestFile(
+		directory,
+		`${editionId}_${kind}_`,
+		"evaluatedAt",
+	);
 	if (!path) return null;
 	const raw = readJson(path);
 	if (!raw || !hasMatchingPersistedRecordHash(raw)) return null;
@@ -275,6 +300,7 @@ export function loadKnowledgeContinuityEvidence(
 	const thesaurusArtifactPath = findLatestFile(
 		join(dataRoot, "thesaurus", "artifacts"),
 		"thesart_",
+		"generatedAt",
 	);
 	const thesaurusEvaluation = readEditionEvaluation(
 		join(dataRoot, "thesaurus", "evaluations"),

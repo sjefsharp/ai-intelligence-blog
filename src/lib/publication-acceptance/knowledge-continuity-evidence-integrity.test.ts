@@ -161,6 +161,98 @@ describe("edition-scoped continuity evidence", () => {
 		});
 	});
 
+	it("selects the most recently evaluated matching record", () => {
+		withTemporaryEvidence((root) => {
+			const evaluationDirectory = join(
+				root,
+				"data",
+				"thesaurus",
+				"evaluations",
+			);
+			mkdirSync(evaluationDirectory, { recursive: true });
+			const records = [
+				{
+					evaluationId: "thes-eval_ffffffffffffffff",
+					evaluatedAt: "2025-01-15T04:00:00.000Z",
+				},
+				{
+					evaluationId: "thes-eval_0000000000000000",
+					evaluatedAt: "2025-01-15T05:00:00.000Z",
+				},
+			].map(({ evaluationId, evaluatedAt }) => {
+				const record = {
+					evaluationId,
+					editionDate,
+					editionId: `edition_${editionDate}`,
+					evaluatedAt,
+					evaluatedBy: "thesaurus-evaluation-engine",
+					contentHash: "",
+					proposalsProcessed: 0,
+					proposalsAccepted: 0,
+					proposalsRejected: 0,
+					results: [],
+				};
+				record.contentHash = computePersistedRecordHash(record);
+				const recordPath = join(
+					evaluationDirectory,
+					`edition_${editionDate}_${evaluationId}.json`,
+				);
+				writeFileSync(recordPath, JSON.stringify(record));
+				return { evaluationId, path: recordPath };
+			});
+
+			const evidence = loadKnowledgeContinuityEvidence(editionDate, {
+				dataRoot: join(root, "data"),
+			});
+
+			expect(evidence?.evidenceReferences).toContain(records[1].path);
+			expect(evidence?.evidenceReferences).not.toContain(records[0].path);
+		});
+	});
+
+	it("selects the most recently generated thesaurus artifact", () => {
+		withTemporaryEvidence((root) => {
+			const artifactDirectory = join(
+				root,
+				"data",
+				"thesaurus",
+				"artifacts",
+			);
+			mkdirSync(artifactDirectory, { recursive: true });
+			const artifacts = [
+				{
+					artifactId: "thesart_ffffffffffffffff",
+					generatedAt: "2025-01-15T04:00:00.000Z",
+				},
+				{
+					artifactId: "thesart_0000000000000000",
+					generatedAt: "2025-01-15T05:00:00.000Z",
+				},
+			].map(({ artifactId, generatedAt }) => {
+				const artifactPath = join(
+					artifactDirectory,
+					`${artifactId}.json`,
+				);
+				writeFileSync(
+					artifactPath,
+					JSON.stringify({
+						artifactId,
+						generatedAt,
+						contentHash: `sha256:${"a".repeat(64)}`,
+					}),
+				);
+				return artifactPath;
+			});
+
+			const evidence = loadKnowledgeContinuityEvidence(editionDate, {
+				dataRoot: join(root, "data"),
+			});
+
+			expect(evidence?.evidenceReferences).toContain(artifacts[1]);
+			expect(evidence?.evidenceReferences).not.toContain(artifacts[0]);
+		});
+	});
+
 	it("rejects a changed principles result that retains its old content hash", () => {
 		withTemporaryEvidence((root) => {
 			const evaluationId = "arch-eval_0123456789abcdef";

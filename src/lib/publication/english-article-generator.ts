@@ -32,6 +32,7 @@ import {
 	type LLMClientConfig,
 } from "../free-llm-client.js";
 import { computeContentHash } from "./metadata.js";
+import { compareEnglishStrings } from "../string-order.js";
 
 /**
  * Story composition context loaded from upstream artifacts
@@ -135,7 +136,7 @@ export async function loadEnglishArticleGenerationInput(
 	const editorialFilesList = await readdir(editorialDir);
 	const manifestFiles = editorialFilesList
 		.filter((f) => f.startsWith(`${editionDate}_`) && f.endsWith(".json"))
-		.sort();
+		.sort(compareEnglishStrings);
 	if (manifestFiles.length === 0) {
 		throw new Error(
 			`No editorial selection manifest found for ${editionDate}`,
@@ -155,7 +156,7 @@ export async function loadEnglishArticleGenerationInput(
 			.filter(
 				(f) => f.startsWith(`${editionDate}_`) && f.endsWith(".json"),
 			)
-			.sort();
+			.sort(compareEnglishStrings);
 		if (regressionFiles.length > 0) {
 			const latestRegression =
 				regressionFiles[regressionFiles.length - 1];

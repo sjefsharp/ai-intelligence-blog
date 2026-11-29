@@ -66,6 +66,7 @@ import {
 	loadEnglishListeningNarrativeGenerationInput,
 } from "./english-listening-narrative-generator.js";
 import { validateCrossLanguageConsistency } from "./cross-language-validator.js";
+import { compareEnglishStrings } from "../string-order.js";
 import {
 	generateResearchAudit,
 	loadResearchAuditGenerationInput,
@@ -553,7 +554,7 @@ export async function validatePublicationArtifacts(input: any): Promise<any> {
 							f.startsWith(`${editionDate}_`) &&
 							f.endsWith(".json"),
 					)
-					.sort();
+					.sort(compareEnglishStrings);
 				if (files.length > 0) {
 					return join(editorialDir, files[files.length - 1]);
 				}
@@ -1049,7 +1050,7 @@ export async function assembleWebsiteDerivatives(input: any): Promise<any> {
 			)
 			.map(([label, articleIds]) => ({
 				label,
-				articleIds: [...articleIds].sort(),
+				articleIds: [...articleIds].sort(compareEnglishStrings),
 			}));
 	};
 	const availableNavigation = {

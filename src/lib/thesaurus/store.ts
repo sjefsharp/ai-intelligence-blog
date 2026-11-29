@@ -21,6 +21,7 @@ import {
 	TerminologyChangeProposalSchema,
 } from "./schema.js";
 import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
+import { compareEnglishStrings } from "../string-order.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -53,7 +54,10 @@ function computeContentHash(content: string): string {
 
 /** Compute SHA-256 hash of an object (deterministic serialization). */
 function computeObjectHash(obj: unknown): string {
-	const json = JSON.stringify(obj, Object.keys(obj as object).sort());
+	const json = JSON.stringify(
+		obj,
+		Object.keys(obj as object).sort(compareEnglishStrings),
+	);
 	return computeContentHash(json);
 }
 

@@ -43,6 +43,7 @@ import {
 	type GenerationCheckpoint,
 	type NarrativeSegment,
 } from "./narrative-checkpoint.js";
+import { compareEnglishStrings } from "../string-order.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -141,7 +142,7 @@ export async function loadEnglishListeningNarrativeGenerationInput(
 	const editorialFilesList = await readdir(editorialDir);
 	const manifestFiles = editorialFilesList
 		.filter((f) => f.startsWith(`${editionDate}_`) && f.endsWith(".json"))
-		.sort();
+		.sort(compareEnglishStrings);
 	if (manifestFiles.length === 0) {
 		throw new Error(
 			`No editorial selection manifest found for ${editionDate}`,
@@ -161,7 +162,7 @@ export async function loadEnglishListeningNarrativeGenerationInput(
 			.filter(
 				(f) => f.startsWith(`${editionDate}_`) && f.endsWith(".json"),
 			)
-			.sort();
+			.sort(compareEnglishStrings);
 		if (regressionFiles.length > 0) {
 			const latestRegression =
 				regressionFiles[regressionFiles.length - 1];

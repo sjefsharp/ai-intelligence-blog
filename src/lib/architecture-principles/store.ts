@@ -29,6 +29,7 @@ import {
 
 import { generateArchitecturePrinciplesRegisterJsonSchema } from "./schema.js";
 import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
+import { compareEnglishStrings } from "../string-order.js";
 
 // ============================================================================
 // Constants
@@ -194,7 +195,9 @@ async function createCheckpoint(
 	// Keep only last 50 checkpoints
 	const checkpoints = await fs.readdir(checkpointDir);
 	if (checkpoints.length > 50) {
-		const sorted = checkpoints.sort().slice(0, checkpoints.length - 50);
+		const sorted = checkpoints
+			.sort(compareEnglishStrings)
+			.slice(0, checkpoints.length - 50);
 		await Promise.all(sorted.map((f) => fs.unlink(join(checkpointDir, f))));
 	}
 }
@@ -289,7 +292,9 @@ export async function principleExists(principleId: string): Promise<boolean> {
 export async function getAllPrincipleIds(): Promise<string[]> {
 	const register = await readRegister();
 	if (!register) return [];
-	return register.principles.map((p) => p.principleId).sort();
+	return register.principles
+		.map((p) => p.principleId)
+		.sort(compareEnglishStrings);
 }
 
 /** Get principles by lifecycle status */

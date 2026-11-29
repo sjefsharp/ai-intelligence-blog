@@ -9,6 +9,7 @@ import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
+import { compareEnglishStrings } from "../string-order.js";
 import {
 	type PublicationMetadata,
 	type DailyIndex,
@@ -439,7 +440,7 @@ export async function listEditionDirectories(): Promise<string[]> {
 		return entries
 			.filter((e) => e.isDirectory() && e.name.startsWith("edition_"))
 			.map((e) => e.name.replace("edition_", ""))
-			.sort();
+			.sort(compareEnglishStrings);
 	} catch {
 		return [];
 	}

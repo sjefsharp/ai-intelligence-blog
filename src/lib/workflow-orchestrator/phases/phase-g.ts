@@ -9,6 +9,7 @@ import { ArchitecturePrinciplesRegisterSchema } from "../../architecture-princip
 import { BookDeltaArtifactSchema } from "../../book-delta/schema.js";
 import { computeObjectHash as computeBookDeltaObjectHash } from "../../book-delta/validate.js";
 import { ThesaurusArtifactSchema } from "../../thesaurus/schema.js";
+import { compareEnglishStrings } from "../../string-order.js";
 
 interface ArtifactRef {
 	path?: string;
@@ -93,7 +94,10 @@ function isValidThesaurusArtifact(
 		...payload
 	} = artifact;
 	const expectedHash = hashContent(
-		JSON.stringify(payload, Object.keys(payload).sort()),
+		JSON.stringify(
+			payload,
+			Object.keys(payload).sort(compareEnglishStrings),
+		),
 	);
 	return parsed.data.contentHash === expectedHash;
 }

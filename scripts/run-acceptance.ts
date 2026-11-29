@@ -46,6 +46,7 @@ import {
 } from "../src/lib/publication-acceptance/report-generator.js";
 import { loadKnowledgeContinuityEvidence } from "../src/lib/publication-acceptance/knowledge-continuity-evidence.js";
 import { resolveAcceptanceDataRoot } from "../src/lib/publication-acceptance/acceptance-data-root.js";
+import { compareEnglishStrings } from "../src/lib/string-order.js";
 import {
 	getEditorialWindow,
 	EDITORIAL_TIMEZONE,
@@ -736,7 +737,7 @@ function loadWorkflowManifest(
 			try {
 				runDirs = readdirSync(outputDir)
 					.filter((d) => d.startsWith(`${editionDate}_sched_`))
-					.sort()
+					.sort(compareEnglishStrings)
 					.reverse();
 			} catch {
 				continue;

@@ -201,6 +201,41 @@ afterEach(() => {
 	rmSync(tempDir, { recursive: true, force: true });
 });
 
+function writeFixtureIfMissing(
+	fixturePath: string,
+	write = (path: string, content: string): void =>
+		writeFileSync(path, content, { encoding: "utf8", flag: "wx" }),
+): void {
+	try {
+		write(fixturePath, "{}\n");
+	} catch (error) {
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			error.code === "EEXIST"
+		)
+			return;
+		throw error;
+	}
+}
+
+describe("workflow artifact fixture creation", () => {
+	it("preserves a fixture created by a competing writer", () => {
+		const fixturePath = join(tempDir, "racing-fixture.json");
+		const competingContent = "created by another writer\n";
+		const competingWriter = (path: string, content: string): void => {
+			writeFileSync(path, competingContent);
+			writeFileSync(path, content, { encoding: "utf8", flag: "wx" });
+		};
+
+		expect(() =>
+			writeFixtureIfMissing(fixturePath, competingWriter),
+		).not.toThrow();
+		expect(readFileSync(fixturePath, "utf8")).toBe(competingContent);
+	});
+});
+
 // ============================================================================
 // Proposal creation, persistence and readback
 // ============================================================================
@@ -703,8 +738,7 @@ describe("Book Delta engine — knowledge continuity evidence", () => {
 					"test-fixture",
 				);
 				mkdirSync(dirname(fixturePath), { recursive: true });
-				if (!existsSync(fixturePath))
-					writeFileSync(fixturePath, "{}\n");
+				writeFixtureIfMissing(fixturePath);
 				const dependency = stage.dependencies.find((candidate) =>
 					getStageById(
 						candidate.stageId,

@@ -177,7 +177,7 @@ export class FactDossierStore {
 			return files
 				.filter((f) => f.startsWith("edition_") && f.endsWith(".json"))
 				.map((f) => f.replace(/^edition_/, "").replace(/\.json$/, ""))
-				.sort();
+				.sort((left, right) => left.localeCompare(right, "en"));
 		} catch {
 			return [];
 		}

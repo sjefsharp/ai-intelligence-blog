@@ -16,6 +16,7 @@ import {
 	getResearchAuditPath,
 	getListeningNarrativePath,
 	getDerivativesDir,
+	getEnglishArticlesDir,
 } from "./paths.js";
 import { persistPublicationArtifact } from "./store.js";
 import type { PublicationMetadata } from "./schema.js";
@@ -211,6 +212,32 @@ describe("publication persistence boundary", () => {
 				metadata,
 			),
 		).rejects.toThrow("Invalid publication destination");
+	});
+
+	it("rejects control characters in canonical filenames before writing", async () => {
+		const projectRoot = mkdtempSync(join(workspace, "control-filename-"));
+		const canonicalFilename = "unsafe\nname.md";
+		const destination = `${getEnglishArticlesDir(editionDate)}/${canonicalFilename}`;
+
+		try {
+			await expect(
+				persistPublicationArtifact(
+					editionDate,
+					destination,
+					"# Synthetic fixture\n",
+					{
+						...metadata,
+						contentType: "english-derivative",
+						language: "en",
+						canonicalFilename,
+					},
+					{ projectRoot },
+				),
+			).rejects.toThrow("Invalid publication destination");
+			expect(existsSync(join(projectRoot, destination))).toBe(false);
+		} finally {
+			rmSync(projectRoot, { recursive: true, force: true });
+		}
 	});
 
 	it("rejects metadata for a different edition", async () => {

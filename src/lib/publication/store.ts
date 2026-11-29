@@ -36,6 +36,21 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, "..", "..", "..");
 
+// Iterate Unicode code points so supplementary characters stay intact.
+// See https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/codePointAt.
+function containsControlCharacter(value: string): boolean {
+	for (const character of value) {
+		const codePoint = character.codePointAt(0);
+		if (
+			codePoint !== undefined &&
+			(codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f))
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /** Ensure a directory exists. */
 async function ensureDir(dirPath: string): Promise<void> {
 	await fs.mkdir(dirPath, { recursive: true });
@@ -116,7 +131,8 @@ export async function persistPublicationArtifact(
 		],
 	};
 	if (
-		!/^[^/\\\x00]+\.md$/u.test(canonicalFilename) ||
+		!/^[^/\\]+\.md$/u.test(canonicalFilename) ||
+		containsControlCharacter(canonicalFilename) ||
 		!destinations[contentType].includes(artifactPath) ||
 		!artifactPath.endsWith(`/${canonicalFilename}`)
 	) {

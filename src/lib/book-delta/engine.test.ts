@@ -41,6 +41,7 @@ import {
 import {
 	checkBookDeltaArtifactsExist,
 	getEvaluationResultPath,
+	listBookDeltaProposals,
 	listBookDeltaEditions,
 	persistBookDeltaProposal,
 	readAllProposalsAcrossEditions,
@@ -258,6 +259,26 @@ describe("Book Delta edition listing", () => {
 			"2025-10-01",
 			"2026-02-28",
 			"2099-01-02",
+		]);
+	});
+});
+
+describe("Book Delta proposal listing", () => {
+	it("returns proposal identifiers in stable ascending order", async () => {
+		const proposalDirectory = join(tempDir, "book-delta", EDITION_DATE);
+		mkdirSync(proposalDirectory, { recursive: true });
+		writeFileSync(
+			join(proposalDirectory, "bdp_ffffffffffffffff.json"),
+			"{}",
+		);
+		writeFileSync(
+			join(proposalDirectory, "bdp_0000000000000000.json"),
+			"{}",
+		);
+
+		expect(await listBookDeltaProposals(EDITION_DATE)).toEqual([
+			"bdp_0000000000000000",
+			"bdp_ffffffffffffffff",
 		]);
 	});
 });

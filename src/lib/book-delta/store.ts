@@ -511,7 +511,7 @@ export async function listBookDeltaProposals(
 					!e.name.endsWith(".meta.json"),
 			)
 			.map((e) => e.name.slice(0, -5)) // Remove .json
-			.sort();
+			.sort((left, right) => left.localeCompare(right, "en"));
 	} catch {
 		return [];
 	}

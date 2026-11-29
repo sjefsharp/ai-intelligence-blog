@@ -68,40 +68,46 @@ function getCurrentTimestamp(): string {
 export async function loadThesaurusArtifact(): Promise<ThesaurusArtifact | null> {
 	try {
 		const files = await fs.readdir(THESAURUS_ARTIFACTS_DIR);
-		const artifactFiles = files
-			.filter((f) => f.endsWith(".json") && f.startsWith("thesart_"))
-			.sort()
-			.reverse(); // Latest first
+		const artifactFiles = files.filter(
+			(file) => file.endsWith(".json") && file.startsWith("thesart_"),
+		);
 
 		if (artifactFiles.length === 0) {
 			return null;
 		}
 
-		const latest = artifactFiles[0];
-		const content = await fs.readFile(
-			join(THESAURUS_ARTIFACTS_DIR, latest),
-			"utf-8",
+		const artifacts = await Promise.all(
+			artifactFiles.map(async (file) => {
+				const content = await fs.readFile(
+					join(THESAURUS_ARTIFACTS_DIR, file),
+					"utf-8",
+				);
+				const artifact = JSON.parse(content) as ThesaurusArtifact;
+
+				const result = ThesaurusArtifactSchema.safeParse(artifact);
+				if (!result.success) {
+					throw new Error(
+						`Thesaurus artifact validation failed: ${result.error.message}`,
+					);
+				}
+
+				const { contentHash, ...artifactWithoutHash } = artifact;
+				const computedHash = computeObjectHash(artifactWithoutHash);
+				if (computedHash !== contentHash) {
+					throw new Error(
+						`Thesaurus artifact content hash mismatch: expected ${contentHash}, got ${computedHash}`,
+					);
+				}
+
+				return result.data;
+			}),
 		);
-		const artifact = JSON.parse(content) as ThesaurusArtifact;
 
-		// Validate against schema
-		const result = ThesaurusArtifactSchema.safeParse(artifact);
-		if (!result.success) {
-			throw new Error(
-				`Thesaurus artifact validation failed: ${result.error.message}`,
-			);
-		}
-
-		// Verify content hash
-		const { contentHash, ...artifactWithoutHash } = artifact;
-		const computedHash = computeObjectHash(artifactWithoutHash);
-		if (computedHash !== contentHash) {
-			throw new Error(
-				`Thesaurus artifact content hash mismatch: expected ${contentHash}, got ${computedHash}`,
-			);
-		}
-
-		return result.data;
+		return artifacts.sort(
+			(left, right) =>
+				left.generatedAt.localeCompare(right.generatedAt, "en") ||
+				left.artifactId.localeCompare(right.artifactId, "en"),
+		)[artifacts.length - 1];
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return null;

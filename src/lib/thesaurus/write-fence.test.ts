@@ -11,6 +11,7 @@ import { runWithEditionWriteFence } from "../workflow-orchestrator/write-fence.j
 import { evaluateThesaurus } from "./index.js";
 import {
 	createThesaurusArtifact,
+	loadThesaurusArtifact,
 	createChangeProposal,
 	loadChangeProposals,
 	saveThesaurusArtifact,
@@ -183,6 +184,75 @@ describe("thesaurus workflow write fencing", () => {
 			expect(attemptedDirectories).toEqual([]);
 		} finally {
 			mkdirSpy.mockRestore();
+		}
+	});
+});
+
+describe("current thesaurus artifact selection", () => {
+	it("selects by generatedAt instead of random artifact ID", async () => {
+		const storedFiles = new Map<string, string>();
+		const mkdirSpy = vi
+			.spyOn(fsPromises, "mkdir")
+			.mockResolvedValue(undefined as never);
+		const writeSpy = vi
+			.spyOn(fsPromises, "writeFile")
+			.mockImplementation(async (filePath, data) => {
+				storedFiles.set(String(filePath), String(data));
+				return undefined as never;
+			});
+		const renameSpy = vi
+			.spyOn(fsPromises, "rename")
+			.mockImplementation(async (source, destination) => {
+				const content = storedFiles.get(String(source));
+				if (content === undefined)
+					throw new Error("Missing temporary file");
+				storedFiles.delete(String(source));
+				storedFiles.set(String(destination), content);
+			});
+		const readSpy = vi
+			.spyOn(fsPromises, "readFile")
+			.mockImplementation(async (filePath) => {
+				const content = storedFiles.get(String(filePath));
+				if (content === undefined)
+					throw new Error("Missing fixture file");
+				return content as never;
+			});
+		const readdirSpy = vi
+			.spyOn(fsPromises, "readdir")
+			.mockImplementation(
+				async () =>
+					[...storedFiles.keys()].map(
+						(filePath) => filePath.split("/").at(-1) ?? "",
+					) as never,
+			);
+
+		try {
+			const olderArtifact = await createThesaurusArtifact([], {
+				editionDate,
+			});
+			const newerArtifact = await createThesaurusArtifact([], {
+				editionDate,
+			});
+			await saveThesaurusArtifact({
+				...olderArtifact,
+				artifactId: "thesart_ffffffffffffffff",
+				generatedAt: "2026-01-01T00:00:00.000Z",
+			});
+			await saveThesaurusArtifact({
+				...newerArtifact,
+				artifactId: "thesart_0000000000000000",
+				generatedAt: "2026-01-02T00:00:00.000Z",
+			});
+
+			expect((await loadThesaurusArtifact())?.artifactId).toBe(
+				"thesart_0000000000000000",
+			);
+		} finally {
+			mkdirSpy.mockRestore();
+			writeSpy.mockRestore();
+			renameSpy.mockRestore();
+			readSpy.mockRestore();
+			readdirSpy.mockRestore();
 		}
 	});
 });

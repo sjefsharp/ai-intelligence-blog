@@ -550,7 +550,7 @@ export async function listBookDeltaEditions(): Promise<string[]> {
 				(e) => e.isDirectory() && e.name.match(/^\d{4}-\d{2}-\d{2}$/),
 			)
 			.map((e) => e.name)
-			.sort();
+			.sort((left, right) => left.localeCompare(right, "en"));
 	} catch {
 		return [];
 	}

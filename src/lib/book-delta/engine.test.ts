@@ -41,6 +41,7 @@ import {
 import {
 	checkBookDeltaArtifactsExist,
 	getEvaluationResultPath,
+	listBookDeltaEditions,
 	persistBookDeltaProposal,
 	readAllProposalsAcrossEditions,
 	readBookDeltaArtifact,
@@ -233,6 +234,31 @@ describe("workflow artifact fixture creation", () => {
 			writeFixtureIfMissing(fixturePath, competingWriter),
 		).not.toThrow();
 		expect(readFileSync(fixturePath, "utf8")).toBe(competingContent);
+	});
+});
+
+describe("Book Delta edition listing", () => {
+	it("returns valid edition directories in ascending date order", async () => {
+		const editionDates = [
+			"2099-01-02",
+			"2025-10-01",
+			"2026-02-28",
+			"2025-01-15",
+		];
+
+		for (const editionDate of editionDates) {
+			mkdirSync(join(tempDir, "book-delta", editionDate), {
+				recursive: true,
+			});
+		}
+		mkdirSync(join(tempDir, "book-delta", "not-an-edition"));
+
+		expect(await listBookDeltaEditions()).toEqual([
+			"2025-01-15",
+			"2025-10-01",
+			"2026-02-28",
+			"2099-01-02",
+		]);
 	});
 });
 

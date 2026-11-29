@@ -1141,6 +1141,105 @@ describe("Publication Acceptance Authority — Report Generator", () => {
 		}
 	}, 30_000);
 
+	it("selects the newest workflow manifest by persisted request time", async () => {
+		const { spawnSync } = await import("node:child_process");
+		const testRoot = mkdtempSync(
+			join(tmpdir(), "acceptance-cli-manifest-time-"),
+		);
+		const outputDir = join(
+			testRoot,
+			"data",
+			"scheduler",
+			"runs",
+			`${EDITION_ID}_test`,
+		);
+		mkdirSync(outputDir, { recursive: true });
+		writeFileSync(
+			join(outputDir, `${EDITION_ID}_wfr_zzzz.json`),
+			JSON.stringify({
+				manifestId: "wfr_zzzz000000000000",
+				requestedAt: "2025-01-15T04:00:00.000Z",
+				stages: [
+					{
+						stageId: "wfs_a01_resolve_edition",
+						state: "FAILED",
+					},
+				],
+			}),
+		);
+		writeFileSync(
+			join(outputDir, `${EDITION_ID}_wfr_aaaa.json`),
+			JSON.stringify({
+				manifestId: "wfr_aaaa000000000000",
+				requestedAt: "2025-01-15T04:30:00.000Z",
+				stages: [
+					{
+						stageId: "wfs_a01_resolve_edition",
+						state: "SUCCEEDED",
+					},
+				],
+			}),
+		);
+		writeFileSync(
+			join(outputDir, `${EDITION_ID}_rpt_zzzz.json`),
+			JSON.stringify({ reportId: "rpt_zzzz", editionId: EDITION_ID }),
+		);
+		writeFileSync(
+			join(outputDir, `${EDITION_ID}_dec_zzzz.decision.json`),
+			JSON.stringify({ decisionId: "dec_zzzz", editionId: EDITION_ID }),
+		);
+
+		try {
+			const result = spawnSync(
+				"pnpm",
+				[
+					"exec",
+					"tsx",
+					"scripts/run-acceptance.ts",
+					"--edition",
+					EDITION_DATE,
+					"--mode",
+					"VALIDATE",
+					"--output-dir",
+					outputDir,
+				],
+				{
+					cwd: PROJECT_ROOT,
+					encoding: "utf-8",
+					maxBuffer: 1_000_000,
+					timeout: 30_000,
+				},
+			);
+
+			expect(result.error).toBeUndefined();
+			const reportFilename = readdirSync(outputDir).find((filename) => {
+				if (
+					!filename.endsWith(".json") ||
+					filename.endsWith(".decision.json")
+				) {
+					return false;
+				}
+				const persisted = JSON.parse(
+					readFileSync(join(outputDir, filename), "utf-8"),
+				);
+				return Array.isArray(persisted.gateResults);
+			});
+			expect(reportFilename).toBeDefined();
+			const persistedReport = JSON.parse(
+				readFileSync(join(outputDir, reportFilename!), "utf-8"),
+			) as {
+				gateResults: Array<{ gateId: string; status: string }>;
+			};
+			expect(
+				persistedReport.gateResults.find(
+					(gate) => gate.gateId === "gate_temporal_integrity",
+				)?.status,
+			).toBe("PASS");
+		} finally {
+			rmSync(testRoot, { recursive: true, force: true });
+		}
+	}, 30_000);
+
 	it("does not persist an acceptance report after lock takeover", async () => {
 		const { report } = evaluateAcceptance(createPassingEvaluationInput());
 		const originalCwd = process.cwd();

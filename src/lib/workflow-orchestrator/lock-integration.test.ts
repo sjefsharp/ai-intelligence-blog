@@ -1339,174 +1339,344 @@ it("satisfies a validation-only directory input from predecessor outputs", async
 	expect(result.inputHashes).toEqual({});
 });
 
-it("binds D02 inputs from the selection and omission producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_d01_editorial_selection",
-			artifactId: "editorial-selection-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_d02_validate_selection_completeness",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"editorial-selection-manifest",
-			"repaired-fact-dossier",
-		]),
-	);
-});
+type ExpectedStageInput = {
+	artifactId: string;
+	path?: string;
+};
 
-it("binds E01 inputs from resolved selection and evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_c05_historical_regression",
-			artifactId: "historical-regression-report",
-			path: `data/historical-regression/${editionDate}_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
+type ValidationStageInputCase = {
+	stageLabel: string;
+	stageId: string;
+	predecessorFixtureKeys: readonly PredecessorFixtureKey[];
+	expectedInputs: readonly ExpectedStageInput[];
+};
+
+const predecessorOutputFixtureData = {
+	editorialSelectionManifest: [
+		"wfs_d01_editorial_selection",
+		"editorial-selection-manifest",
+		`data/editorial-selection/${editionDate}_resolved_fixture.json`,
+	],
+	repairedFactDossier: [
+		"wfs_c04_omission_review",
+		"repaired-fact-dossier",
+		`data/fact-dossiers/edition_${editionDate}.json`,
+	],
+	resolvedEditorialManifest: [
+		"wfs_d03_resolve_editorial_dependencies",
+		"resolved-editorial-manifest",
+		`data/editorial-selection/${editionDate}_resolved_fixture.json`,
+	],
+	historicalRegression: [
+		"wfs_c05_historical_regression",
+		"historical-regression-report",
+		`data/historical-regression/${editionDate}_fixture.json`,
+	],
+	newsletter: [
 		"wfs_e01_generate_nl_newsletter",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"resolved-editorial-manifest",
-			"repaired-fact-dossier",
-			"historical-regression-report",
-		]),
-	);
-});
-
-it("binds E02 inputs from resolved selection and evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_c05_historical_regression",
-			artifactId: "historical-regression-report",
-			path: `data/historical-regression/${editionDate}_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
+		"newsletter-md",
+		`editions/edition_${editionDate}/canonical/publication.md`,
+	],
+	listeningNarrative: [
 		"wfs_e02_generate_nl_listening",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"resolved-editorial-manifest",
-			"repaired-fact-dossier",
-			"historical-regression-report",
-		]),
-	);
-});
-
-it("binds E02b inputs from resolved selection and evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_c05_historical_regression",
-			artifactId: "historical-regression-report",
-			path: `data/historical-regression/${editionDate}_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
+		"listening-nl-md",
+		`editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
+	],
+	researchAudit: [
 		"wfs_e02b_generate_research_audit",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"resolved-editorial-manifest",
-			"repaired-fact-dossier",
-			"historical-regression-report",
-		]),
-	);
-});
-
-it("binds E03 inputs from publication and evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_e02b_generate_research_audit",
-			artifactId: "research-audit-md",
-			path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
+		"research-audit-md",
+		`editions/edition_${editionDate}/canonical/research-audit.md`,
+	],
+	englishArticles: [
 		"wfs_e03_generate_en_articles",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"newsletter-md",
-			"repaired-fact-dossier",
-			"resolved-editorial-manifest",
-		]),
-	);
-});
+		"english-articles",
+		`editions/edition_${editionDate}/derivatives/english-articles/article.md`,
+	],
+	englishListening: [
+		"wfs_e04_generate_en_listening",
+		"english-listening",
+		`editions/edition_${editionDate}/derivatives/english-listening/narrative.md`,
+	],
+	publicationValidationReport: [
+		"wfs_e06_validate_publication_artifacts",
+		"publication-validation-report",
+		"memory://publication-validation-report",
+	],
+	q1q10Evaluation: [
+		"wfs_f01_q1q10_evaluation",
+		"q1q10-evaluation",
+		`data/quality/q1q10/${editionDate}_fixture.json`,
+	],
+	audioEvaluation: [
+		"wfs_f02_audio_ag_evaluation",
+		"audio-ag-evaluation",
+		`data/quality/audio-ag/${editionDate}_fixture.json`,
+	],
+	readableQualityEvaluation: [
+		"wfs_f03_readable_quality_evaluation",
+		"readable-quality-evaluation",
+		`data/quality/readable/${editionDate}_fixture.json`,
+	],
+	visualizationAccessibilityReport: [
+		"wfs_f04_visualization_accessibility",
+		"visualization-accessibility-report",
+		`data/quality/visualization/${editionDate}_fixture.json`,
+	],
+	visualAssets: [
+		"wfs_e05_generate_visuals",
+		"visual-assets",
+		`editions/edition_${editionDate}/assets/visualizations/`,
+	],
+	knowledgeContinuity: [
+		"wfs_g04_validate_knowledge_state",
+		"knowledge-continuity-result",
+		`data/quality/knowledge-continuity/edition_${editionDate}_knowledge-continuity.json`,
+	],
+	repairRecord: [
+		"wfs_f05_bounded_repairs",
+		"repair-record",
+		`data/quality/repairs/${editionDate}_fixture.json`,
+	],
+	omissionReview: [
+		"wfs_c04_omission_review",
+		"omission-review-report",
+		`data/omission-reviews/${editionDate}_fixture.json`,
+	],
+} as const;
+
+type PredecessorFixtureKey = keyof typeof predecessorOutputFixtureData;
+
+const resolvedSelectionFixtureKeys = [
+	"resolvedEditorialManifest",
+	"repairedFactDossier",
+	"historicalRegression",
+] as const;
+const resolvedSelectionExpectedInputs: ExpectedStageInput[] = [
+	{ artifactId: "resolved-editorial-manifest" },
+	{ artifactId: "repaired-fact-dossier" },
+	{ artifactId: "historical-regression-report" },
+];
+
+const validationStageInputCases: ValidationStageInputCase[] = [
+	{
+		stageLabel: "D02",
+		stageId: "wfs_d02_validate_selection_completeness",
+		predecessorFixtureKeys: [
+			"editorialSelectionManifest",
+			"repairedFactDossier",
+		],
+		expectedInputs: [
+			{ artifactId: "editorial-selection-manifest" },
+			{ artifactId: "repaired-fact-dossier" },
+		],
+	},
+	{
+		stageLabel: "E01",
+		stageId: "wfs_e01_generate_nl_newsletter",
+		predecessorFixtureKeys: resolvedSelectionFixtureKeys,
+		expectedInputs: resolvedSelectionExpectedInputs,
+	},
+	{
+		stageLabel: "E02",
+		stageId: "wfs_e02_generate_nl_listening",
+		predecessorFixtureKeys: resolvedSelectionFixtureKeys,
+		expectedInputs: resolvedSelectionExpectedInputs,
+	},
+	{
+		stageLabel: "E02b",
+		stageId: "wfs_e02b_generate_research_audit",
+		predecessorFixtureKeys: resolvedSelectionFixtureKeys,
+		expectedInputs: resolvedSelectionExpectedInputs,
+	},
+	{
+		stageLabel: "E03",
+		stageId: "wfs_e03_generate_en_articles",
+		predecessorFixtureKeys: [
+			"newsletter",
+			"listeningNarrative",
+			"researchAudit",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
+		],
+		expectedInputs: [
+			{ artifactId: "newsletter-md" },
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+		],
+	},
+	{
+		stageLabel: "E05",
+		stageId: "wfs_e05_generate_visuals",
+		predecessorFixtureKeys: [
+			"newsletter",
+			"listeningNarrative",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
+		],
+		expectedInputs: [
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+		],
+	},
+	{
+		stageLabel: "E06",
+		stageId: "wfs_e06_validate_publication_artifacts",
+		predecessorFixtureKeys: [
+			"newsletter",
+			"listeningNarrative",
+			"researchAudit",
+			"englishArticles",
+			"englishListening",
+		],
+		expectedInputs: [
+			{
+				artifactId: "research-audit-md",
+				path: `editions/edition_${editionDate}/canonical/research-audit.md`,
+			},
+		],
+	},
+	{
+		stageLabel: "F01",
+		stageId: "wfs_f01_q1q10_evaluation",
+		predecessorFixtureKeys: [
+			"listeningNarrative",
+			"publicationValidationReport",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
+		],
+		expectedInputs: [
+			{ artifactId: "listening-nl-md" },
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+		],
+	},
+	{
+		stageLabel: "F02",
+		stageId: "wfs_f02_audio_ag_evaluation",
+		predecessorFixtureKeys: [
+			"listeningNarrative",
+			"q1q10Evaluation",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
+		],
+		expectedInputs: [
+			{ artifactId: "listening-nl-md" },
+			{ artifactId: "q1q10-evaluation" },
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+		],
+	},
+	{
+		stageLabel: "F03",
+		stageId: "wfs_f03_readable_quality_evaluation",
+		predecessorFixtureKeys: [
+			"newsletter",
+			"publicationValidationReport",
+			"researchAudit",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
+		],
+		expectedInputs: [
+			{ artifactId: "newsletter-md" },
+			{ artifactId: "research-audit-md" },
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+		],
+	},
+	{
+		stageLabel: "F04",
+		stageId: "wfs_f04_visualization_accessibility",
+		predecessorFixtureKeys: [
+			"visualAssets",
+			"publicationValidationReport",
+			"newsletter",
+		],
+		expectedInputs: [
+			{ artifactId: "visual-assets" },
+			{ artifactId: "newsletter-md" },
+		],
+	},
+	{
+		stageLabel: "F05",
+		stageId: "wfs_f05_bounded_repairs",
+		predecessorFixtureKeys: [
+			"q1q10Evaluation",
+			"audioEvaluation",
+			"readableQualityEvaluation",
+			"visualizationAccessibilityReport",
+			"listeningNarrative",
+			"newsletter",
+			"researchAudit",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
+		],
+		expectedInputs: [
+			{ artifactId: "q1q10-evaluation" },
+			{ artifactId: "audio-ag-evaluation" },
+			{ artifactId: "readable-quality-evaluation" },
+			{ artifactId: "listening-nl-md" },
+			{ artifactId: "newsletter-md" },
+			{ artifactId: "research-audit-md" },
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+		],
+	},
+	{
+		stageLabel: "H01",
+		stageId: "wfs_h01_assemble_canonical_documents",
+		predecessorFixtureKeys: [
+			"newsletter",
+			"listeningNarrative",
+			"researchAudit",
+			"repairedFactDossier",
+			"omissionReview",
+			"historicalRegression",
+			"resolvedEditorialManifest",
+			"q1q10Evaluation",
+			"audioEvaluation",
+			"readableQualityEvaluation",
+			"knowledgeContinuity",
+			"repairRecord",
+			"publicationValidationReport",
+		],
+		expectedInputs: [
+			{ artifactId: "newsletter-md" },
+			{ artifactId: "listening-nl-md" },
+			{ artifactId: "research-audit-md" },
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
+			{ artifactId: "omission-review-report" },
+			{ artifactId: "historical-regression-report" },
+			{ artifactId: "q1q10-evaluation" },
+			{ artifactId: "audio-ag-evaluation" },
+			{ artifactId: "readable-quality-evaluation" },
+			{ artifactId: "knowledge-continuity-result" },
+		],
+	},
+];
+
+it.each(validationStageInputCases)(
+	"binds $stageLabel inputs from registered producers",
+	async ({ stageId, predecessorFixtureKeys, expectedInputs }) => {
+		const predecessorOutputs = predecessorFixtureKeys.map((fixtureKey) => {
+			const [predecessorStageId, artifactId, path] =
+				predecessorOutputFixtureData[fixtureKey];
+			return { stageId: predecessorStageId, artifactId, path };
+		});
+		const result = await executeValidationStageWithPredecessors(
+			stageId,
+			predecessorOutputs,
+		);
+
+		expect(result.inputArtifacts).toEqual(
+			expect.arrayContaining(
+				expectedInputs.map((artifact) =>
+					expect.objectContaining(artifact),
+				),
+			),
+		);
+	},
+);
 
 it("binds E04 producer inputs and resolves every edition placeholder", async () => {
 	const predecessorOutputs = [
@@ -1554,389 +1724,6 @@ it("binds E04 producer inputs and resolves every edition placeholder", async () 
 		expect.arrayContaining([
 			"repaired-fact-dossier",
 			"resolved-editorial-manifest",
-		]),
-	);
-});
-
-it("binds E05 inputs from resolved evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_e05_generate_visuals",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"repaired-fact-dossier",
-			"resolved-editorial-manifest",
-		]),
-	);
-});
-
-it("binds E06 research-audit input from its producer stage", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_e02b_generate_research_audit",
-			artifactId: "research-audit-md",
-			path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-		},
-		{
-			stageId: "wfs_e03_generate_en_articles",
-			artifactId: "english-articles",
-			path: `editions/edition_${editionDate}/derivatives/english-articles/article.md`,
-		},
-		{
-			stageId: "wfs_e04_generate_en_listening",
-			artifactId: "english-listening",
-			path: `editions/edition_${editionDate}/derivatives/english-listening/narrative.md`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_e06_validate_publication_artifacts",
-		predecessorOutputs,
-	);
-	expect(result.inputArtifacts).toContainEqual(
-		expect.objectContaining({
-			artifactId: "research-audit-md",
-			path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-		}),
-	);
-});
-
-it("binds F01 inputs from listening and repaired evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_e06_validate_publication_artifacts",
-			artifactId: "publication-validation-report",
-			path: "memory://publication-validation-report",
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_f01_q1q10_evaluation",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"listening-nl-md",
-			"repaired-fact-dossier",
-			"resolved-editorial-manifest",
-		]),
-	);
-});
-
-it("binds F02 inputs from listening and repaired evidence producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_f01_q1q10_evaluation",
-			artifactId: "q1q10-evaluation",
-			path: `data/quality/q1q10/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_f02_audio_ag_evaluation",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"listening-nl-md",
-			"q1q10-evaluation",
-			"repaired-fact-dossier",
-			"resolved-editorial-manifest",
-		]),
-	);
-});
-
-it("binds F03 inputs from publication, audit, and repaired dossier producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-		{
-			stageId: "wfs_e06_validate_publication_artifacts",
-			artifactId: "publication-validation-report",
-			path: "memory://publication-validation-report",
-		},
-		{
-			stageId: "wfs_e02b_generate_research_audit",
-			artifactId: "research-audit-md",
-			path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_f03_readable_quality_evaluation",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"newsletter-md",
-			"research-audit-md",
-			"repaired-fact-dossier",
-			"resolved-editorial-manifest",
-		]),
-	);
-});
-
-it("binds F04 publication input from the newsletter producer", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e05_generate_visuals",
-			artifactId: "visual-assets",
-			path: `editions/edition_${editionDate}/assets/visualizations/`,
-		},
-		{
-			stageId: "wfs_e06_validate_publication_artifacts",
-			artifactId: "publication-validation-report",
-			path: "memory://publication-validation-report",
-		},
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_f04_visualization_accessibility",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(expect.arrayContaining(["visual-assets", "newsletter-md"]));
-});
-
-it("binds F05 repair inputs from quality and publication producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_f01_q1q10_evaluation",
-			artifactId: "q1q10-evaluation",
-			path: `data/quality/q1q10/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_f02_audio_ag_evaluation",
-			artifactId: "audio-ag-evaluation",
-			path: `data/quality/audio-ag/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_f03_readable_quality_evaluation",
-			artifactId: "readable-quality-evaluation",
-			path: `data/quality/readable/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_f04_visualization_accessibility",
-			artifactId: "visualization-accessibility-report",
-			path: `data/quality/visualization/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-		{
-			stageId: "wfs_e02b_generate_research_audit",
-			artifactId: "research-audit-md",
-			path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_f05_bounded_repairs",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining(
-			predecessorOutputs
-				.filter(
-					(output) =>
-						output.artifactId !==
-						"visualization-accessibility-report",
-				)
-				.map((output) => output.artifactId),
-		),
-	);
-});
-
-it("binds H01 publication inputs from their registered producers", async () => {
-	const predecessorOutputs = [
-		{
-			stageId: "wfs_e01_generate_nl_newsletter",
-			artifactId: "newsletter-md",
-			path: `editions/edition_${editionDate}/canonical/publication.md`,
-		},
-		{
-			stageId: "wfs_e02_generate_nl_listening",
-			artifactId: "listening-nl-md",
-			path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-		},
-		{
-			stageId: "wfs_e02b_generate_research_audit",
-			artifactId: "research-audit-md",
-			path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "repaired-fact-dossier",
-			path: `data/fact-dossiers/edition_${editionDate}.json`,
-		},
-		{
-			stageId: "wfs_c04_omission_review",
-			artifactId: "omission-review-report",
-			path: `data/omission-reviews/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_c05_historical_regression",
-			artifactId: "historical-regression-report",
-			path: `data/historical-regression/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_d03_resolve_editorial_dependencies",
-			artifactId: "resolved-editorial-manifest",
-			path: `data/editorial-selection/${editionDate}_resolved_fixture.json`,
-		},
-		{
-			stageId: "wfs_f01_q1q10_evaluation",
-			artifactId: "q1q10-evaluation",
-			path: `data/quality/q1q10/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_f02_audio_ag_evaluation",
-			artifactId: "audio-ag-evaluation",
-			path: `data/quality/audio-ag/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_f03_readable_quality_evaluation",
-			artifactId: "readable-quality-evaluation",
-			path: `data/quality/readable/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_g04_validate_knowledge_state",
-			artifactId: "knowledge-continuity-result",
-			path: `data/quality/knowledge-continuity/edition_${editionDate}_knowledge-continuity.json`,
-		},
-		{
-			stageId: "wfs_f05_bounded_repairs",
-			artifactId: "repair-record",
-			path: `data/quality/repairs/${editionDate}_fixture.json`,
-		},
-		{
-			stageId: "wfs_e06_validate_publication_artifacts",
-			artifactId: "publication-validation-report",
-			path: "memory://publication-validation-report",
-		},
-	];
-	const result = await executeValidationStageWithPredecessors(
-		"wfs_h01_assemble_canonical_documents",
-		predecessorOutputs,
-	);
-	expect(
-		result.inputArtifacts.map((artifact) => artifact.artifactId),
-	).toEqual(
-		expect.arrayContaining([
-			"newsletter-md",
-			"listening-nl-md",
-			"research-audit-md",
-			"repaired-fact-dossier",
-			"resolved-editorial-manifest",
-			"omission-review-report",
-			"historical-regression-report",
-			"q1q10-evaluation",
-			"audio-ag-evaluation",
-			"readable-quality-evaluation",
-			"knowledge-continuity-result",
 		]),
 	);
 });

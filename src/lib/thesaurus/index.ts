@@ -9,10 +9,12 @@ export * from "./store.js";
 export * from "./engine.js";
 
 import { processChangeProposals } from "./engine.js";
+import { loadThesaurusArtifact } from "./store.js";
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
-import { randomBytes, createHash } from "crypto";
+import { join } from "path";
+import { randomBytes } from "crypto";
+import { computePersistedRecordHash } from "../persisted-record-hash.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 /**
  * Evaluate Thesaurus Terminology (G01_THESAURUS_EVALUATION).
@@ -161,25 +163,35 @@ export async function evaluateThesaurus(input: any): Promise<any> {
 		results,
 		evaluatedAt: new Date().toISOString(),
 		evaluatedBy: "thesaurus-evaluation-engine",
-		contentHash: `sha256:${createHash("sha256")
-			.update(JSON.stringify({ proposals: limitedProposals, results }))
-			.digest("hex")}`,
+		contentHash: "",
 	};
+	evaluationResult.contentHash = computePersistedRecordHash(evaluationResult);
 
 	// Persist evaluation result
 	const evalDir = "data/thesaurus/evaluations";
-	mkdirSync(evalDir, { recursive: true });
 	const evalPath = join(
 		evalDir,
 		`edition_${input.editionDate}_${evaluationResult.evaluationId}.json`,
 	);
-	writeFileSync(evalPath, JSON.stringify(evaluationResult, null, 2), "utf-8");
+	await fencedWrite(() => {
+		mkdirSync(evalDir, { recursive: true });
+		writeFileSync(
+			evalPath,
+			JSON.stringify(evaluationResult, null, 2),
+			"utf-8",
+		);
+	});
+	const thesaurusArtifact = await loadThesaurusArtifact();
+	if (!thesaurusArtifact) {
+		throw new Error("Thesaurus artifact missing after evaluation");
+	}
+	const thesaurusArtifactPath = `data/thesaurus/artifacts/${thesaurusArtifact.artifactId}.json`;
 
 	return {
 		outputArtifacts: [
 			{
 				artifactId: "thesaurus",
-				path: "data/thesaurus/thesaurus-artifact.json",
+				path: thesaurusArtifactPath,
 				description:
 					"Updated ThesaurusArtifact with new/verified entries",
 				required: true,
@@ -423,9 +435,3 @@ function extractKeyTerms(text: string): string[] {
 	]);
 	return [...new Set(words.filter((w) => !stopWords.has(w) && w.length > 2))];
 }
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const DATA_DIR = join(__dirname, "..", "..", "..", "data");
-const THESAURUS_DIR = join(DATA_DIR, "thesaurus");
-mkdirSync(THESAURUS_DIR, { recursive: true });

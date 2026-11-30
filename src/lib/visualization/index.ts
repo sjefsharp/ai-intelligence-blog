@@ -25,6 +25,7 @@ import {
 import { writeFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { computeContentHash } from "../publication/metadata.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 import type {
 	VisualizationLanguageVariant,
 	VisualizationRendering,
@@ -137,7 +138,7 @@ export async function generateVisualizations(input: any): Promise<any> {
 	const outputDir = `editions/edition_${editionDate}/assets/visualizations`;
 
 	// Ensure output directory exists
-	mkdirSync(outputDir, { recursive: true });
+	await fencedWrite(() => mkdirSync(outputDir, { recursive: true }));
 
 	// Get selected stories that have explanationOpportunities
 	const selectedStories =
@@ -448,9 +449,6 @@ export async function generateVisualizations(input: any): Promise<any> {
 					const fileName = `${artifactId}.svg`;
 					const filePath = join(outputDir, fileName);
 
-					// Write SVG file
-					writeFileSync(filePath, svg, "utf-8");
-
 					// Create metadata
 					const metadata = {
 						artifactId,
@@ -484,13 +482,14 @@ export async function generateVisualizations(input: any): Promise<any> {
 						schemaVersion: "1.0.0" as const,
 					};
 
-					// Write metadata file
-					const metaPath = filePath + ".meta.json";
-					writeFileSync(
-						metaPath,
-						JSON.stringify(metadata, null, 2),
-						"utf-8",
-					);
+					await fencedWrite(() => {
+						writeFileSync(filePath, svg, "utf-8");
+						writeFileSync(
+							filePath + ".meta.json",
+							JSON.stringify(metadata, null, 2),
+							"utf-8",
+						);
+					});
 
 					visualizations.push({
 						artifactId,
@@ -500,6 +499,12 @@ export async function generateVisualizations(input: any): Promise<any> {
 					});
 				}
 			} catch (err) {
+				if (
+					err instanceof Error &&
+					err.message.includes("CONCURRENT_EXECUTION")
+				) {
+					throw err;
+				}
 				console.warn(
 					`Failed to generate visualization for ${story.title}:`,
 					err,
@@ -643,12 +648,14 @@ export async function validateVisualizationAccessibility(
 	const { writeFileSync, mkdirSync } = await import("fs");
 	const { join } = await import("path");
 	const outputDir = `data/quality/visualization`;
-	mkdirSync(outputDir, { recursive: true });
 	const reportPath = join(
 		outputDir,
 		`edition_${editionDate}_${report.reportId}.json`,
 	);
-	writeFileSync(reportPath, JSON.stringify(report, null, 2), "utf-8");
+	await fencedWrite(async () => {
+		mkdirSync(outputDir, { recursive: true });
+		writeFileSync(reportPath, JSON.stringify(report, null, 2), "utf-8");
+	});
 
 	return report;
 }

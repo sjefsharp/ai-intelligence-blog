@@ -11,9 +11,12 @@ export * from "./store.js";
 export * from "./engine.js";
 
 import { createArchitecturePrinciplesEngine } from "./engine.js";
+import { getRegisterFilePath } from "./store.js";
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
-import { join } from "path";
-import { randomBytes, createHash } from "crypto";
+import { join, relative } from "path";
+import { randomBytes } from "crypto";
+import { computePersistedRecordHash } from "../persisted-record-hash.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 /**
  * Evaluate Architecture Principles (G02_ARCHITECTURE_PRINCIPLES_EVALUATION).
@@ -72,23 +75,31 @@ export async function evaluateArchitecturePrinciples(input: any): Promise<any> {
 		knowledgeContinuityResult: result.knowledgeContinuityResult,
 		evaluatedAt: new Date().toISOString(),
 		evaluatedBy: "architecture-principles-engine",
-		contentHash: `sha256:${createHash("sha256").update(JSON.stringify(sanitizedDelta)).digest("hex")}`,
+		contentHash: "",
 	};
+	evaluationResult.contentHash = computePersistedRecordHash(evaluationResult);
 
 	// Persist evaluation result
 	const evalDir = "data/architecture-principles/evaluations";
-	mkdirSync(evalDir, { recursive: true });
 	const evalPath = join(
 		evalDir,
 		`edition_${input.editionDate}_${evaluationResult.evaluationId}.json`,
 	);
-	writeFileSync(evalPath, JSON.stringify(evaluationResult, null, 2), "utf-8");
+	await fencedWrite(async () => {
+		mkdirSync(evalDir, { recursive: true });
+		writeFileSync(
+			evalPath,
+			JSON.stringify(evaluationResult, null, 2),
+			"utf-8",
+		);
+	});
+	const registerPath = relative(process.cwd(), getRegisterFilePath());
 
 	return {
 		outputArtifacts: [
 			{
 				artifactId: "architecture-principles",
-				path: "data/architecture-principles/architecture-principles-artifact.json",
+				path: registerPath,
 				description:
 					"Updated ArchitecturePrinciplesRegister with new/verified principles",
 				required: true,

@@ -665,6 +665,62 @@ describe("Canonical Fact Dossier — Persistence, Readback & Recovery", () => {
 		expect(validation.valid).toBe(true);
 	});
 
+	it("does not persist the workflow dossier after its lock is replaced", async () => {
+		const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const { claimEditionLock, withOwnedEditionLock } =
+			await import("../workflow-orchestrator/edition-lock.js");
+		const { runWithEditionWriteFence } =
+			await import("../workflow-orchestrator/write-fence.js");
+		const { buildDossier: buildDossierStage } = await import("./index.js");
+		const { DEFAULT_FACT_DOSSIER_DIR } = await import("./store.js");
+		const originalWorkingDirectory = process.cwd();
+		const testRoot = await mkdtemp(
+			path.join(tmpdir(), "fact-dossier-write-fence-"),
+		);
+
+		try {
+			process.chdir(testRoot);
+			const editionId = `edition_${EDITION_DATE}`;
+			const owner = await claimEditionLock(editionId, false);
+			let signalExecutionStarted!: () => void;
+			let allowDossierBuild!: () => void;
+			const executionStarted = new Promise<void>((resolve) => {
+				signalExecutionStarted = resolve;
+			});
+			const buildPermission = new Promise<void>((resolve) => {
+				allowDossierBuild = resolve;
+			});
+
+			const staleExecution = runWithEditionWriteFence(
+				(publish) => withOwnedEditionLock(owner, publish),
+				async () => {
+					signalExecutionStarted();
+					await buildPermission;
+					return buildDossierStage({
+						editionDate: EDITION_DATE,
+						editionContext: { editionId },
+						candidates: [],
+					});
+				},
+			);
+
+			await executionStarted;
+			await claimEditionLock(editionId, true);
+			allowDossierBuild();
+
+			await expect(staleExecution).rejects.toThrow(
+				"CONCURRENT_EXECUTION",
+			);
+			await expect(
+				readdir(path.join(testRoot, DEFAULT_FACT_DOSSIER_DIR)),
+			).rejects.toMatchObject({ code: "ENOENT" });
+		} finally {
+			process.chdir(originalWorkingDirectory);
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
 	it("lists persisted editions", async () => {
 		const store = new FactDossierStore(TEST_DIR);
 		await store.save(buildEditionDossier());

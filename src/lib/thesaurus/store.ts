@@ -20,6 +20,8 @@ import {
 	ThesaurusArtifactSchema,
 	TerminologyChangeProposalSchema,
 } from "./schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
+import { compareEnglishStrings } from "../string-order.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -52,7 +54,10 @@ function computeContentHash(content: string): string {
 
 /** Compute SHA-256 hash of an object (deterministic serialization). */
 function computeObjectHash(obj: unknown): string {
-	const json = JSON.stringify(obj, Object.keys(obj as object).sort());
+	const json = JSON.stringify(
+		obj,
+		Object.keys(obj as object).sort(compareEnglishStrings),
+	);
 	return computeContentHash(json);
 }
 
@@ -67,40 +72,46 @@ function getCurrentTimestamp(): string {
 export async function loadThesaurusArtifact(): Promise<ThesaurusArtifact | null> {
 	try {
 		const files = await fs.readdir(THESAURUS_ARTIFACTS_DIR);
-		const artifactFiles = files
-			.filter((f) => f.endsWith(".json") && f.startsWith("thesart_"))
-			.sort()
-			.reverse(); // Latest first
+		const artifactFiles = files.filter(
+			(file) => file.endsWith(".json") && file.startsWith("thesart_"),
+		);
 
 		if (artifactFiles.length === 0) {
 			return null;
 		}
 
-		const latest = artifactFiles[0];
-		const content = await fs.readFile(
-			join(THESAURUS_ARTIFACTS_DIR, latest),
-			"utf-8",
+		const artifacts = await Promise.all(
+			artifactFiles.map(async (file) => {
+				const content = await fs.readFile(
+					join(THESAURUS_ARTIFACTS_DIR, file),
+					"utf-8",
+				);
+				const artifact = JSON.parse(content) as ThesaurusArtifact;
+
+				const result = ThesaurusArtifactSchema.safeParse(artifact);
+				if (!result.success) {
+					throw new Error(
+						`Thesaurus artifact validation failed: ${result.error.message}`,
+					);
+				}
+
+				const { contentHash, ...artifactWithoutHash } = artifact;
+				const computedHash = computeObjectHash(artifactWithoutHash);
+				if (computedHash !== contentHash) {
+					throw new Error(
+						`Thesaurus artifact content hash mismatch: expected ${contentHash}, got ${computedHash}`,
+					);
+				}
+
+				return result.data;
+			}),
 		);
-		const artifact = JSON.parse(content) as ThesaurusArtifact;
 
-		// Validate against schema
-		const result = ThesaurusArtifactSchema.safeParse(artifact);
-		if (!result.success) {
-			throw new Error(
-				`Thesaurus artifact validation failed: ${result.error.message}`,
-			);
-		}
-
-		// Verify content hash
-		const { contentHash, ...artifactWithoutHash } = artifact;
-		const computedHash = computeObjectHash(artifactWithoutHash);
-		if (computedHash !== contentHash) {
-			throw new Error(
-				`Thesaurus artifact content hash mismatch: expected ${contentHash}, got ${computedHash}`,
-			);
-		}
-
-		return result.data;
+		return artifacts.sort(
+			(left, right) =>
+				left.generatedAt.localeCompare(right.generatedAt, "en") ||
+				left.artifactId.localeCompare(right.artifactId, "en"),
+		)[artifacts.length - 1];
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return null;
@@ -139,8 +150,6 @@ export async function saveThesaurusArtifact(
 	artifact: ThesaurusArtifact,
 	options: { previousVersionHash?: string } = {},
 ): Promise<void> {
-	await ensureThesaurusDirectories();
-
 	// Compute content hash
 	const {
 		contentHash: _ignored,
@@ -170,8 +179,11 @@ export async function saveThesaurusArtifact(
 	const finalPath = join(THESAURUS_ARTIFACTS_DIR, filename);
 
 	const json = JSON.stringify(artifactWithHash, null, 2);
-	await fs.writeFile(tempPath, json, "utf-8");
-	await fs.rename(tempPath, finalPath);
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(tempPath, json, "utf-8");
+		await fs.rename(tempPath, finalPath);
+	});
 
 	// Verified readback
 	const readback = await fs.readFile(finalPath, "utf-8");
@@ -298,8 +310,6 @@ export function computeThesaurusStats(entries: TerminologyEntry[]) {
 export async function loadChangeProposals(): Promise<
 	TerminologyChangeProposal[]
 > {
-	await ensureThesaurusDirectories();
-
 	try {
 		const files = await fs.readdir(THESAURUS_PROPOSALS_DIR);
 		const proposals: TerminologyChangeProposal[] = [];
@@ -327,8 +337,6 @@ export async function loadChangeProposals(): Promise<
 export async function saveChangeProposal(
 	proposal: TerminologyChangeProposal,
 ): Promise<void> {
-	await ensureThesaurusDirectories();
-
 	const result = TerminologyChangeProposalSchema.safeParse(proposal);
 	if (!result.success) {
 		throw new Error(
@@ -341,8 +349,11 @@ export async function saveChangeProposal(
 	const finalPath = join(THESAURUS_PROPOSALS_DIR, filename);
 
 	const json = JSON.stringify(proposal, null, 2);
-	await fs.writeFile(tempPath, json, "utf-8");
-	await fs.rename(tempPath, finalPath);
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(tempPath, json, "utf-8");
+		await fs.rename(tempPath, finalPath);
+	});
 }
 
 /**
@@ -384,16 +395,17 @@ export async function saveCheckpoint(
 	checkpointId: string,
 	data: unknown,
 ): Promise<void> {
-	await ensureThesaurusDirectories();
-
 	const checkpointPath = join(
 		THESAURUS_CHECKPOINTS_DIR,
 		`${checkpointId}.json`,
 	);
 	const tempPath = `${checkpointPath}.tmp`;
 
-	await fs.writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
-	await fs.rename(tempPath, checkpointPath);
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(tempPath, JSON.stringify(data, null, 2), "utf-8");
+		await fs.rename(tempPath, checkpointPath);
+	});
 }
 
 /**
@@ -835,9 +847,11 @@ export async function writeThesaurusMarkdown(
 	entries: TerminologyEntry[],
 	options: Parameters<typeof generateThesaurusMarkdown>[1] = {},
 ): Promise<void> {
-	await ensureThesaurusDirectories();
 	const markdown = generateThesaurusMarkdown(entries, options);
-	await fs.writeFile(THESAURUS_MARKDOWN_PATH, markdown, "utf-8");
+	await fencedWrite(async () => {
+		await ensureThesaurusDirectories();
+		await fs.writeFile(THESAURUS_MARKDOWN_PATH, markdown, "utf-8");
+	});
 }
 
 /**

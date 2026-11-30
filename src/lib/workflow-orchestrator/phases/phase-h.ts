@@ -1,8 +1,12 @@
 /** Phase H — Publication Preparation: Evidence Aggregation */
 
-import { readFileSync, readdirSync } from "fs";
+import { readFileSync } from "fs";
 import { join } from "path";
 import { randomBytes, createHash } from "crypto";
+import type { WorkflowLock } from "../schema.js";
+import { editionLockPath } from "../edition-lock.js";
+import { fencedWrite } from "../write-fence.js";
+import { DailyIndexSchema } from "../../publication/schema.js";
 
 interface AggregatedEvidencePackage {
 	packageId: string;
@@ -53,13 +57,28 @@ interface AggregatedEvidencePackage {
 
 interface PhaseHInput {
 	editionDate: string;
-	"execution-manifest"?: ArtifactRef;
-	"evidence-package"?: ArtifactRef;
-	"final-newsletter"?: ArtifactWithMeta;
-	"final-listening-nl"?: ArtifactWithMeta;
-	"final-research-audit"?: ArtifactWithMeta;
-	"final-daily-index"?: ArtifactWithMeta;
-	"workflow-lock"?: ArtifactRef;
+	"complete-discovery-ledger"?: ArtifactRef | string;
+	"execution-manifest"?: ArtifactRef | string;
+	"evidence-package"?: ArtifactRef | string;
+	"repaired-fact-dossier"?: ArtifactRef | string;
+	"editorial-selection-manifest"?: ArtifactRef | string;
+	"resolved-editorial-manifest"?: ArtifactRef | string;
+	"omission-review-report"?: ArtifactRef | string;
+	"historical-regression-report"?: ArtifactRef | string;
+	"q1q10-evaluation"?: ArtifactRef | string;
+	"audio-ag-evaluation"?: ArtifactRef | string;
+	"readable-quality-evaluation"?: ArtifactRef | string;
+	"knowledge-continuity-result"?: ArtifactRef | string;
+	"thesaurus-evaluation"?: ArtifactRef | string;
+	"principles-evaluation"?: ArtifactRef | string;
+	"book-delta-evaluation"?: ArtifactRef | string;
+	"visualization-accessibility-report"?: ArtifactRef | string;
+	"repair-record"?: ArtifactRef | string;
+	"final-newsletter"?: ArtifactWithMeta | string;
+	"final-listening-nl"?: ArtifactWithMeta | string;
+	"final-research-audit"?: ArtifactWithMeta | string;
+	"final-daily-index"?: ArtifactWithMeta | string;
+	"workflow-lock"?: ArtifactRef | string;
 }
 
 interface ArtifactRef {
@@ -97,6 +116,24 @@ interface ExecutionManifest {
 	resumeHistory?: unknown[];
 }
 
+function artifactPath(artifact: ArtifactRef | string | undefined): string {
+	if (typeof artifact === "string") return artifact;
+	return artifact?.path ?? "";
+}
+
+function loadExecutionManifest(
+	artifact: ArtifactRef | string | undefined,
+	editionDate: string,
+): ExecutionManifest {
+	const path = artifactPath(artifact);
+	if (!path) return { editionDate, stages: [], resourcesUsed: {} };
+	try {
+		return JSON.parse(readFileSync(path, "utf-8")) as ExecutionManifest;
+	} catch {
+		return { editionDate, stages: [], resourcesUsed: {} };
+	}
+}
+
 interface EvidencePackage {
 	packageId?: string;
 	overallContentHash?: string;
@@ -111,25 +148,28 @@ interface EvidencePackage {
 export async function aggregateEvidence(input: PhaseHInput): Promise<any> {
 	const editionDate = input.editionDate;
 	const editionId = `edition_${editionDate}`;
-
-	// Helper to find latest artifact file
-	const findLatestArtifact = (
-		dir: string,
-		pattern: string,
-	): string | null => {
-		try {
-			const files = readdirSync(dir)
-				.filter(
-					(f: string) =>
-						f.startsWith(`${editionDate}_`) && f.endsWith(".json"),
-				)
-				.sort();
-			if (files.length > 0) {
-				return join(dir, files[files.length - 1]);
-			}
-		} catch {}
-		return null;
-	};
+	const executionManifest = loadExecutionManifest(
+		input["execution-manifest"],
+		editionDate,
+	);
+	const canonicalStageState = executionManifest.stages.find(
+		(stage) => stage.stageId === "wfs_h01_assemble_canonical_documents",
+	)?.state;
+	const canonicalDocumentsStatus =
+		canonicalStageState === "SUCCEEDED"
+			? "VALIDATED"
+			: canonicalStageState === "FAILED"
+				? "FAILED"
+				: "MISSING";
+	const websiteStageState = executionManifest.stages.find(
+		(stage) => stage.stageId === "wfs_h02_assemble_website_derivatives",
+	)?.state;
+	const websiteDerivativesStatus =
+		websiteStageState === "SUCCEEDED"
+			? "VALIDATED"
+			: websiteStageState === "FAILED"
+				? "FAILED"
+				: "MISSING";
 
 	// Build aggregated evidence package
 	const packageData: AggregatedEvidencePackage = {
@@ -137,114 +177,82 @@ export async function aggregateEvidence(input: PhaseHInput): Promise<any> {
 		editionDate,
 		editionId,
 		sourceEvidence: {
-			discoveryLedgerPath:
-				findLatestArtifact(
-					"data/discovery-ledger",
-					`${editionDate}_`,
-				) || "",
-			omissionReviewPath:
-				findLatestArtifact(
-					"data/omission-reviews",
-					`${editionDate}_`,
-				) || "",
-			historicalRegressionPath:
-				findLatestArtifact(
-					"data/historical-regression",
-					`${editionDate}_`,
-				) || "",
+			discoveryLedgerPath: artifactPath(
+				input["complete-discovery-ledger"],
+			),
+			omissionReviewPath: artifactPath(input["omission-review-report"]),
+			historicalRegressionPath: artifactPath(
+				input["historical-regression-report"],
+			),
 		},
 		editorialEvidence: {
-			selectionManifestPath:
-				findLatestArtifact(
-					"data/editorial-selection",
-					`${editionDate}_`,
-				) || "",
-			resolvedManifestPath:
-				findLatestArtifact(
-					"data/editorial-selection",
-					`${editionDate}_resolved_`,
-				) || "",
+			selectionManifestPath: artifactPath(
+				input["editorial-selection-manifest"],
+			),
+			resolvedManifestPath: artifactPath(
+				input["resolved-editorial-manifest"],
+			),
 		},
 		publicationEvidence: {
 			canonicalDocuments: [
 				{
 					artifactId: "",
 					path: `editions/edition_${editionDate}/canonical/publication.md`,
-					status: "VALIDATED",
+					status: canonicalDocumentsStatus,
 				},
 				{
 					artifactId: "",
 					path: `editions/edition_${editionDate}/canonical/AI Daily Intelligence — ${editionDate}.md`,
-					status: "VALIDATED",
+					status: canonicalDocumentsStatus,
 				},
 				{
 					artifactId: "",
 					path: `editions/edition_${editionDate}/canonical/research-audit.md`,
-					status: "VALIDATED",
+					status: canonicalDocumentsStatus,
 				},
 			],
 			websiteDerivatives: [
 				{
 					artifactId: "",
 					path: `editions/edition_${editionDate}/derivatives/english-articles/`,
-					status: "VALIDATED",
+					status: websiteDerivativesStatus,
 				},
 				{
 					artifactId: "",
 					path: `editions/edition_${editionDate}/derivatives/english-listening/`,
-					status: "VALIDATED",
+					status: websiteDerivativesStatus,
 				},
 				{
 					artifactId: "",
 					path: `editions/edition_${editionDate}/index.md`,
-					status: "VALIDATED",
+					status: websiteDerivativesStatus,
 				},
 			],
 		},
 		qualityEvidence: {
-			q1q10EvaluationPath:
-				findLatestArtifact("data/quality/q1q10", `${editionDate}_`) ||
-				"",
-			audioAgEvaluationPath:
-				findLatestArtifact(
-					"data/quality/audio-ag",
-					`${editionDate}_`,
-				) || "",
-			readableEvaluationPath:
-				findLatestArtifact(
-					"data/quality/readable",
-					`${editionDate}_`,
-				) || "",
-			visualizationAccessibilityPath:
-				findLatestArtifact(
-					"data/quality/visualization",
-					`${editionDate}_`,
-				) || "",
-			boundedRepairsPath:
-				findLatestArtifact("data/quality/repairs", `${editionDate}_`) ||
-				"",
+			q1q10EvaluationPath: artifactPath(input["q1q10-evaluation"]),
+			audioAgEvaluationPath: artifactPath(input["audio-ag-evaluation"]),
+			readableEvaluationPath: artifactPath(
+				input["readable-quality-evaluation"],
+			),
+			visualizationAccessibilityPath: artifactPath(
+				input["visualization-accessibility-report"],
+			),
+			boundedRepairsPath: artifactPath(input["repair-record"]),
 		},
 		knowledgeEvidence: {
-			thesaurusEvaluationPath:
-				findLatestArtifact(
-					"data/thesaurus/evaluations",
-					`${editionDate}_`,
-				) || "",
-			architecturePrinciplesEvaluationPath:
-				findLatestArtifact(
-					"data/architecture-principles/evaluations",
-					`${editionDate}_`,
-				) || "",
-			bookDeltaEvaluationPath:
-				findLatestArtifact(
-					"data/book-delta/evaluations",
-					`${editionDate}_`,
-				) || "",
-			knowledgeContinuityValidationPath:
-				findLatestArtifact(
-					"data/quality/knowledge-continuity",
-					`${editionDate}_`,
-				) || "",
+			thesaurusEvaluationPath: artifactPath(
+				input["thesaurus-evaluation"],
+			),
+			architecturePrinciplesEvaluationPath: artifactPath(
+				input["principles-evaluation"],
+			),
+			bookDeltaEvaluationPath: artifactPath(
+				input["book-delta-evaluation"],
+			),
+			knowledgeContinuityValidationPath: artifactPath(
+				input["knowledge-continuity-result"],
+			),
 		},
 		acceptanceInputs: {
 			publicationValidationPath: "memory://publication-validation-report",
@@ -268,12 +276,18 @@ export async function aggregateEvidence(input: PhaseHInput): Promise<any> {
 	// Persist the aggregated evidence package
 	const { writeFileSync, mkdirSync } = await import("fs");
 	const outputDir = "data/evidence-packages";
-	mkdirSync(outputDir, { recursive: true });
 	const packagePath = join(
 		outputDir,
 		`edition_${editionDate}_${packageData.packageId}.json`,
 	);
-	writeFileSync(packagePath, JSON.stringify(packageData, null, 2), "utf-8");
+	await fencedWrite(() => {
+		mkdirSync(outputDir, { recursive: true });
+		writeFileSync(
+			packagePath,
+			JSON.stringify(packageData, null, 2),
+			"utf-8",
+		);
+	});
 
 	return {
 		outputArtifacts: [
@@ -302,19 +316,10 @@ export async function produceCompletionReport(
 	const editionId = `edition_${editionDate}`;
 
 	// Load execution manifest
-	const executionManifestArtifact = input["execution-manifest"];
-	let executionManifest: ExecutionManifest = {
+	const executionManifest = loadExecutionManifest(
+		input["execution-manifest"],
 		editionDate,
-		stages: [],
-		resourcesUsed: {},
-	};
-	if (executionManifestArtifact?.path) {
-		try {
-			executionManifest = JSON.parse(
-				readFileSync(executionManifestArtifact.path, "utf-8"),
-			) as ExecutionManifest;
-		} catch {}
-	}
+	);
 
 	// Load evidence package
 	const evidencePackageArtifact = input["evidence-package"];
@@ -322,10 +327,11 @@ export async function produceCompletionReport(
 		packageId: "",
 		overallContentHash: "",
 	};
-	if (evidencePackageArtifact?.path) {
+	const evidencePackagePath = artifactPath(evidencePackageArtifact);
+	if (evidencePackagePath) {
 		try {
 			evidencePackage = JSON.parse(
-				readFileSync(evidencePackageArtifact.path, "utf-8"),
+				readFileSync(evidencePackagePath, "utf-8"),
 			) as EvidencePackage;
 		} catch {}
 	}
@@ -333,33 +339,39 @@ export async function produceCompletionReport(
 	// Load final artifacts to verify their status
 	const loadArtifact = (
 		artifact: unknown,
-	): { content: string; meta: Record<string, unknown> } => {
-		if (!artifact) return { content: "", meta: {} };
-		if (
-			typeof artifact === "object" &&
-			artifact !== null &&
-			"path" in artifact
-		) {
-			const art = artifact as { path?: string };
-			if (art.path) {
-				try {
-					const content = readFileSync(art.path, "utf-8");
-					const metaPath = art.path + ".meta.json";
-					let meta: Record<string, unknown> = {};
-					try {
-						meta = JSON.parse(readFileSync(metaPath, "utf-8"));
-					} catch {}
-					return { content, meta };
-				} catch {}
-			}
+	): { content: string; meta: Record<string, unknown>; path: string } => {
+		const path = artifactPath(artifact as ArtifactRef | string | undefined);
+		if (!path) return { content: "", meta: {}, path: "" };
+		try {
+			const content = readFileSync(path, "utf-8");
+			let meta: Record<string, unknown> = {};
+			try {
+				meta = JSON.parse(readFileSync(`${path}.meta.json`, "utf-8"));
+			} catch {}
+			return { content, meta, path };
+		} catch {
+			return { content: "", meta: {}, path: "" };
 		}
-		return { content: "", meta: {} };
 	};
 
 	const finalNewsletter = loadArtifact(input["final-newsletter"]);
 	const finalListeningNl = loadArtifact(input["final-listening-nl"]);
 	const finalResearchAudit = loadArtifact(input["final-research-audit"]);
 	const finalDailyIndex = loadArtifact(input["final-daily-index"]);
+	const h02State = executionManifest.stages.find(
+		(stage) => stage.stageId === "wfs_h02_assemble_website_derivatives",
+	)?.state;
+	const dailyIndexMetadata = DailyIndexSchema.safeParse(finalDailyIndex.meta);
+	const dailyIndexStatus =
+		h02State === "SUCCEEDED"
+			? dailyIndexMetadata.success &&
+				dailyIndexMetadata.data.editionId === editionId &&
+				dailyIndexMetadata.data.editionDate === editionDate
+				? "VALIDATED"
+				: "FAILED"
+			: h02State === "FAILED"
+				? "FAILED"
+				: "MISSING";
 
 	// Build workflow report
 	const stages = executionManifest.stages || [];
@@ -455,20 +467,20 @@ export async function produceCompletionReport(
 		},
 		finalArtifacts: {
 			newsletter: {
-				path: finalNewsletter.meta?.path || "",
+				path: finalNewsletter.path,
 				status: finalNewsletter.meta?.lifecycleStatus || "MISSING",
 			},
 			listeningNl: {
-				path: finalListeningNl.meta?.path || "",
+				path: finalListeningNl.path,
 				status: finalListeningNl.meta?.lifecycleStatus || "MISSING",
 			},
 			researchAudit: {
-				path: finalResearchAudit.meta?.path || "",
+				path: finalResearchAudit.path,
 				status: finalResearchAudit.meta?.lifecycleStatus || "MISSING",
 			},
 			dailyIndex: {
-				path: finalDailyIndex.meta?.path || "",
-				status: finalDailyIndex.meta?.lifecycleStatus || "MISSING",
+				path: finalDailyIndex.path,
+				status: dailyIndexStatus,
 			},
 		},
 		evidencePackage: {
@@ -495,13 +507,10 @@ export async function produceCompletionReport(
 	// Persist workflow report
 	const { writeFileSync, mkdirSync } = await import("fs");
 	const reportDir = "data/workflow-reports";
-	mkdirSync(reportDir, { recursive: true });
 	const reportPath = join(
 		reportDir,
 		`edition_${editionDate}_${report.reportId}.json`,
 	);
-	writeFileSync(reportPath, JSON.stringify(report, null, 2), "utf-8");
-
 	// Build acceptance gate inputs
 	const acceptanceInputs = {
 		acceptanceId: `acc_${Date.now()}`,
@@ -524,7 +533,7 @@ export async function produceCompletionReport(
 			},
 			dailyIndex: {
 				path: `editions/edition_${editionDate}/index.md`,
-				status: finalDailyIndex.meta?.lifecycleStatus || "MISSING",
+				status: dailyIndexStatus,
 			},
 		},
 		qualityEvaluations: {
@@ -546,16 +555,20 @@ export async function produceCompletionReport(
 
 	// Persist acceptance gate inputs
 	const acceptanceDir = "data/acceptance-gate";
-	mkdirSync(acceptanceDir, { recursive: true });
 	const acceptancePath = join(
 		acceptanceDir,
 		`edition_${editionDate}_acc_${Date.now()}.json`,
 	);
-	writeFileSync(
-		acceptancePath,
-		JSON.stringify(acceptanceInputs, null, 2),
-		"utf-8",
-	);
+	await fencedWrite(() => {
+		mkdirSync(reportDir, { recursive: true });
+		mkdirSync(acceptanceDir, { recursive: true });
+		writeFileSync(reportPath, JSON.stringify(report, null, 2), "utf-8");
+		writeFileSync(
+			acceptancePath,
+			JSON.stringify(acceptanceInputs, null, 2),
+			"utf-8",
+		);
+	});
 
 	return {
 		outputArtifacts: [
@@ -584,28 +597,15 @@ export async function produceCompletionReport(
  * Entry point for workflow stage H05.
  * Releases the filesystem lock for this edition, recording final state.
  */
-export async function releaseLock(input: PhaseHInput): Promise<any> {
-	const editionDate = input.editionDate;
-	const editionId = `edition_${editionDate}`;
-
-	// Load the lock file
-	const lockArtifact = input["workflow-lock"];
-	let lock: Record<string, unknown> = { editionId, state: "HELD" };
-	if (lockArtifact?.path) {
-		try {
-			lock = JSON.parse(readFileSync(lockArtifact.path, "utf-8"));
-		} catch {}
-	}
-
-	// Update lock state to FREE
-	lock.state = "FREE";
-	lock.releasedAt = new Date().toISOString();
-	lock.releasedBy = "lock-releaser";
-
-	// Persist the released lock
-	const { writeFileSync } = await import("fs");
-	const lockPath = `data/locks/${editionId}.lock`;
-	writeFileSync(lockPath, JSON.stringify(lock, null, 2), "utf-8");
+export async function releaseLock(input: {
+	releaseEditionLock?: () => Promise<WorkflowLock | null>;
+}) {
+	const lock = await input.releaseEditionLock?.();
+	if (!lock)
+		throw new Error(
+			"CONCURRENT_EXECUTION: This run cannot release the edition lock",
+		);
+	const lockPath = editionLockPath(lock.editionId);
 
 	return {
 		outputArtifacts: [

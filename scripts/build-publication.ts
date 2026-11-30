@@ -13,8 +13,6 @@
  */
 
 import { parseArgs } from "node:util";
-import { fileURLToPath } from "node:url";
-import { join } from "node:path";
 
 import {
 	getEditionDir,
@@ -61,13 +59,9 @@ import {
 } from "../src/lib/publication/schema.js";
 import {
 	renderBookDeltaAuditSection,
-	validateBookDeltaEvaluationResult,
 	type BookDeltaEvaluationResult,
 } from "../src/lib/book-delta/index.js";
-import { readFileSync } from "node:fs";
-
-const __dirname = join(fileURLToPath(import.meta.url), "..");
-const PROJECT_ROOT = join(__dirname, "..");
+import { readBookDeltaEvaluationResult } from "../src/lib/book-delta/store.js";
 
 interface CliOptions {
 	edition: string;
@@ -885,33 +879,22 @@ function generateResearchAuditMarkdown(
 /**
  * Load the persisted Book Delta evaluation result for an edition.
  *
- * Returns null when the assessment was not executed; callers must report that
- * as "not executed", never as a NONE outcome.
+ * A missing result is not a NONE outcome. An invalid result stops the build.
  */
-function loadBookDeltaEvaluation(
+async function loadBookDeltaEvaluation(
 	editionDate: string,
-): BookDeltaEvaluationResult | null {
-	const candidates = [
-		join(
-			PROJECT_ROOT,
-			"data",
-			"book-delta",
-			editionDate,
-			"book-delta-evaluation.json",
-		),
-	];
-
-	for (const path of candidates) {
-		try {
-			const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
-			const parsed = validateBookDeltaEvaluationResult(raw);
-			return parsed;
-		} catch {
-			// Missing or invalid result: treat as not executed.
-		}
+): Promise<BookDeltaEvaluationResult | null> {
+	try {
+		return await readBookDeltaEvaluationResult(editionDate);
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			error.code === "ENOENT"
+		)
+			return null;
+		throw error;
 	}
-
-	return null;
 }
 
 /**
@@ -1067,7 +1050,7 @@ async function main() {
 	let newsletterMd: string;
 	let researchAuditMd: string;
 	// Persisted Book Delta evidence (null = assessment not executed, never NONE).
-	const bookDeltaEvaluation = loadBookDeltaEvaluation(edition);
+	const bookDeltaEvaluation = await loadBookDeltaEvaluation(edition);
 	let listeningNarrativeMd: string;
 	let dailyIndexMd: string;
 	let listeningNarrativeMeta: PublicationMetadata;
@@ -1268,7 +1251,6 @@ async function main() {
 	console.log("Persisting daily index...");
 	const dailyIndex = createDailyIndex(
 		editionIdentity,
-		canonicalReferences,
 		[
 			{
 				contentType: "newsletter",
@@ -1300,6 +1282,7 @@ async function main() {
 			contentType: m.contentType as
 				"english-derivative" | "english-listening",
 			artifactId: m.artifactId,
+			filename: m.canonicalFilename,
 			title: m.title,
 			description: m.description,
 			lifecycleStatus: m.lifecycleStatus,

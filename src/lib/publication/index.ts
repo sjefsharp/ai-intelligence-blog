@@ -66,11 +66,27 @@ import {
 	loadEnglishListeningNarrativeGenerationInput,
 } from "./english-listening-narrative-generator.js";
 import { validateCrossLanguageConsistency } from "./cross-language-validator.js";
+import { compareEnglishStrings } from "../string-order.js";
 import {
 	generateResearchAudit,
 	loadResearchAuditGenerationInput,
 } from "./research-audit-generator.js";
-import type { CanonicalReferences, EditionIdentity } from "./schema.js";
+import {
+	DailyIndexSchema,
+	EditionIdentitySchema,
+	PublicationMetadataSchema,
+	type CanonicalReferences,
+	type DailyIndex,
+	type EditionIdentity,
+	type PublicationMetadata,
+} from "./schema.js";
+import { createDailyIndex, computeContentHash } from "./metadata.js";
+import { persistDailyIndex } from "./store.js";
+import { getResearchAuditPath } from "./paths.js";
+import { updateBookDeltaAuditSection } from "../book-delta/audit-renderer.js";
+import { readBookDeltaEvaluationResult } from "../book-delta/store.js";
+import type { ArtifactRef } from "../workflow-orchestrator/schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 /**
  * Generate Dutch Technical Newsletter (E01_GENERATE_NL_NEWSLETTER).
@@ -370,10 +386,23 @@ export async function generateEnglishArticles(input: any): Promise<any> {
 		markdown,
 		metadata as any,
 	);
+	const metadataPath = `${artifactPath}.meta.json`;
 
 	return {
 		markdown,
 		metadata,
+		outputArtifacts: [
+			{
+				artifactId: "english-articles",
+				path: artifactPath,
+				required: true,
+			},
+			{
+				artifactId: "english-articles-meta",
+				path: metadataPath,
+				required: true,
+			},
+		],
 		generatedAt: new Date().toISOString(),
 		editionDate: input.editionDate,
 	};
@@ -438,10 +467,23 @@ export async function generateEnglishListeningNarratives(
 		markdown,
 		metadata as any,
 	);
+	const metadataPath = `${artifactPath}.meta.json`;
 
 	return {
 		markdown,
 		metadata,
+		outputArtifacts: [
+			{
+				artifactId: "english-listening",
+				path: artifactPath,
+				required: true,
+			},
+			{
+				artifactId: "english-listening-meta",
+				path: metadataPath,
+				required: true,
+			},
+		],
 		generatedAt: new Date().toISOString(),
 		editionDate: input.editionDate,
 	};
@@ -512,7 +554,7 @@ export async function validatePublicationArtifacts(input: any): Promise<any> {
 							f.startsWith(`${editionDate}_`) &&
 							f.endsWith(".json"),
 					)
-					.sort();
+					.sort(compareEnglishStrings);
 				if (files.length > 0) {
 					return join(editorialDir, files[files.length - 1]);
 				}
@@ -654,15 +696,29 @@ export async function assembleCanonicalDocuments(input: any): Promise<any> {
 		listeningMeta = JSON.parse(readFileSync(listeningMetaPath, "utf-8"));
 	} catch {}
 
-	// Load research audit
-	const auditPath = `editions/edition_${editionDate}/canonical/research-audit.md`;
+	// The initial audit is written before Book Delta, so finalize that section here.
+	const auditPath = getResearchAuditPath(editionDate);
 	const auditMetaPath = `${auditPath}.meta.json`;
-	let auditContent = "";
-	let auditMeta: any = {};
-	try {
-		auditContent = readFileSync(auditPath, "utf-8");
-		auditMeta = JSON.parse(readFileSync(auditMetaPath, "utf-8"));
-	} catch {}
+	const evaluation = await readBookDeltaEvaluationResult(editionDate);
+	const auditContent = updateBookDeltaAuditSection(
+		readFileSync(auditPath, "utf8"),
+		editionDate,
+		evaluation,
+	);
+	const auditMeta = {
+		...JSON.parse(readFileSync(auditMetaPath, "utf8")),
+		lifecycleStatus: "VALIDATED" as const,
+		validationStatus: "passed" as const,
+		lastSubstantiveUpdateTimestamp: new Date().toISOString(),
+	};
+	const { persistPublicationArtifact } = await import("./store.js");
+	await persistPublicationArtifact(
+		editionDate,
+		auditPath,
+		auditContent,
+		auditMeta,
+		{ projectRoot: process.cwd() },
+	);
 
 	// Update metadata to VALIDATED status
 	const now = new Date().toISOString();
@@ -672,10 +728,12 @@ export async function assembleCanonicalDocuments(input: any): Promise<any> {
 		newsletterMeta.validationStatus = "passed";
 		newsletterMeta.lastSubstantiveUpdateTimestamp = now;
 		newsletterMeta.contentHash = computeContentHash(newsletterContent);
-		writeFileSync(
-			newsletterMetaPath,
-			JSON.stringify(newsletterMeta, null, 2),
-			"utf-8",
+		await fencedWrite(() =>
+			writeFileSync(
+				newsletterMetaPath,
+				JSON.stringify(newsletterMeta, null, 2),
+				"utf-8",
+			),
 		);
 	}
 
@@ -684,32 +742,51 @@ export async function assembleCanonicalDocuments(input: any): Promise<any> {
 		listeningMeta.validationStatus = "passed";
 		listeningMeta.lastSubstantiveUpdateTimestamp = now;
 		listeningMeta.contentHash = computeContentHash(listeningContent);
-		writeFileSync(
-			listeningMetaPath,
-			JSON.stringify(listeningMeta, null, 2),
-			"utf-8",
+		await fencedWrite(() =>
+			writeFileSync(
+				listeningMetaPath,
+				JSON.stringify(listeningMeta, null, 2),
+				"utf-8",
+			),
 		);
 	}
 
-	if (auditMeta.artifactId) {
-		auditMeta.lifecycleStatus = "VALIDATED";
-		auditMeta.validationStatus = "passed";
-		auditMeta.lastSubstantiveUpdateTimestamp = now;
-		auditMeta.contentHash = computeContentHash(auditContent);
-		writeFileSync(
-			auditMetaPath,
-			JSON.stringify(auditMeta, null, 2),
-			"utf-8",
-		);
-	}
-
-	// Verify all three have VALIDATED status
+	// The audit metadata was validated and written by the store above.
 	const allValidated =
 		newsletterMeta.lifecycleStatus === "VALIDATED" &&
 		listeningMeta.lifecycleStatus === "VALIDATED" &&
 		auditMeta.lifecycleStatus === "VALIDATED";
 
+	const outputArtifacts: ArtifactRef[] = allValidated
+		? [
+				["final-newsletter", newsletterPath],
+				["final-listening-nl", listeningPath],
+				["final-research-audit", auditPath],
+			].flatMap(([artifactId, path]) => {
+				const metadataPath = `${path}.meta.json`;
+				return [
+					{
+						artifactId,
+						path,
+						required: true,
+						contentHash: computeContentHash(
+							readFileSync(path, "utf8"),
+						),
+					},
+					{
+						artifactId: `${artifactId}-metadata`,
+						path: metadataPath,
+						required: true,
+						contentHash: computeContentHash(
+							readFileSync(metadataPath, "utf8"),
+						),
+					},
+				];
+			})
+		: [];
+
 	return {
+		outputArtifacts,
 		assembled: allValidated,
 		editionDate,
 		editionId,
@@ -741,62 +818,103 @@ export async function assembleCanonicalDocuments(input: any): Promise<any> {
  * Finalizes English articles, English listening narratives, daily index.md;
  * verifies cross-references and relative link integrity.
  */
+function renderDailyIndexMarkdown(index: DailyIndex): string {
+	const canonicalLabels = {
+		newsletter: "Dutch newsletter",
+		"research-audit": "Research audit",
+		"listening-narrative": "Dutch listening narrative",
+	};
+	const derivativeLabels = {
+		"english-derivative": "English article",
+		"english-listening": "English listening narrative",
+	};
+	const lines = [
+		`# Daily publications for ${index.editionDate}`,
+		"",
+		"## Dutch publications",
+		...index.canonicalPublications.map(
+			(publication) =>
+				`- [${canonicalLabels[publication.contentType]}](${encodeURI(publication.relativePath)})`,
+		),
+		"",
+		"## English derivatives",
+		...(index.englishDerivatives ?? []).map(
+			(derivative) =>
+				`- [${derivativeLabels[derivative.contentType]}](${encodeURI(derivative.relativePath)})`,
+		),
+	];
+
+	return `${lines.join("\n")}\n`;
+}
+
 export async function assembleWebsiteDerivatives(input: any): Promise<any> {
 	const editionDate = input.editionDate;
 	const editionId = `edition_${editionDate}`;
 
 	// Load the website derivatives
-	const { readFileSync, writeFileSync, readdirSync } = await import("fs");
-	const { join } = await import("path");
-	const { computeContentHash } = await import("./metadata.js");
+	const { readFileSync, writeFileSync } = await import("fs");
+	const { dirname, join } = await import("path");
+	const projectRoot = input.projectRoot ?? process.cwd();
+	const getRequiredInputPath = (artifactId: string): string => {
+		const artifactPath = input[artifactId];
+		if (typeof artifactPath !== "string")
+			throw new Error(`Missing required H02 input: ${artifactId}`);
+		return artifactPath;
+	};
 
 	// Load English articles
-	const englishArticlesDir = `editions/edition_${editionDate}/derivatives/english-articles`;
-	let englishArticlesContent = "";
-	let englishArticlesMeta: any = {};
-	try {
-		const files = readdirSync(englishArticlesDir).filter((f) =>
-			f.endsWith(".md"),
-		);
-		for (const file of files) {
-			const filePath = join(englishArticlesDir, file);
-			englishArticlesContent += readFileSync(filePath, "utf-8") + "\n\n";
-			const metaPath = `${filePath}.meta.json`;
-			try {
-				const meta = JSON.parse(readFileSync(metaPath, "utf-8"));
-				englishArticlesMeta = meta;
-			} catch {}
-		}
-	} catch {}
+	const englishArticlePath = getRequiredInputPath("english-articles");
+	const englishArticlesDir = dirname(englishArticlePath);
+	const englishArticlesContent = readFileSync(englishArticlePath, "utf-8");
+	const englishArticlesMetaPath = getRequiredInputPath(
+		"english-articles-meta",
+	);
+	const englishArticlesMeta = JSON.parse(
+		readFileSync(englishArticlesMetaPath, "utf-8"),
+	);
 
 	// Load English listening narratives
-	const englishListeningDir = `editions/edition_${editionDate}/derivatives/english-listening`;
-	let englishListeningContent = "";
-	let englishListeningMeta: any = {};
-	try {
-		const files = readdirSync(englishListeningDir).filter((f) =>
-			f.endsWith(".md"),
-		);
-		for (const file of files) {
-			const filePath = join(englishListeningDir, file);
-			englishListeningContent += readFileSync(filePath, "utf-8") + "\n\n";
-			const metaPath = `${filePath}.meta.json`;
-			try {
-				const meta = JSON.parse(readFileSync(metaPath, "utf-8"));
-				englishListeningMeta = meta;
-			} catch {}
-		}
-	} catch {}
+	const englishListeningPath = getRequiredInputPath("english-listening");
+	const englishListeningDir = dirname(englishListeningPath);
+	const englishListeningContent = readFileSync(englishListeningPath, "utf-8");
+	const englishListeningMetaPath = getRequiredInputPath(
+		"english-listening-meta",
+	);
+	const englishListeningMeta = JSON.parse(
+		readFileSync(englishListeningMetaPath, "utf-8"),
+	);
 
-	// Load daily index
+	const canonicalDocuments = [
+		{
+			artifactId: "final-newsletter",
+			metadataArtifactId: "final-newsletter-metadata",
+			contentType: "newsletter" as const,
+			canonicalFilename: "publication.md",
+		},
+		{
+			artifactId: "final-listening-nl",
+			metadataArtifactId: "final-listening-nl-metadata",
+			contentType: "listening-narrative" as const,
+			canonicalFilename: `AI Daily Intelligence — ${editionDate}.md`,
+		},
+		{
+			artifactId: "final-research-audit",
+			metadataArtifactId: "final-research-audit-metadata",
+			contentType: "research-audit" as const,
+			canonicalFilename: "research-audit.md",
+		},
+	].map((artifact) => {
+		const path = getRequiredInputPath(artifact.artifactId);
+		const metadataPath = getRequiredInputPath(artifact.metadataArtifactId);
+		return {
+			...artifact,
+			path,
+			content: readFileSync(path, "utf-8"),
+			metadata: JSON.parse(readFileSync(metadataPath, "utf-8")),
+		};
+	});
 	const indexPath = `editions/edition_${editionDate}/index.md`;
-	const indexMetaPath = `${indexPath}.meta.json`;
-	let indexContent = "";
-	let indexMeta: any = {};
-	try {
-		indexContent = readFileSync(indexPath, "utf-8");
-		indexMeta = JSON.parse(readFileSync(indexMetaPath, "utf-8"));
-	} catch {}
+	const indexMetadataPath = `${indexPath}.meta.json`;
 
 	// Verify cross-references and relative link integrity
 	// (Simple check: ensure all relative links point to existing files)
@@ -815,8 +933,8 @@ export async function assembleWebsiteDerivatives(input: any): Promise<any> {
 				continue; // External or anchor links are OK
 			}
 			// Check relative link
-			const targetPath = join(baseDir, link);
 			try {
+				const targetPath = join(baseDir, decodeURI(link));
 				readFileSync(targetPath, "utf-8");
 			} catch {
 				console.warn(`Broken link: ${link} in ${baseDir}`);
@@ -826,64 +944,287 @@ export async function assembleWebsiteDerivatives(input: any): Promise<any> {
 		return allValid;
 	};
 
+	const metadataMatchesArtifact = ({
+		metadata,
+		content,
+		contentType,
+		canonicalFilename,
+		language,
+	}: {
+		metadata: unknown;
+		content: string;
+		contentType:
+			| "newsletter"
+			| "research-audit"
+			| "listening-narrative"
+			| "english-derivative"
+			| "english-listening";
+		canonicalFilename: string;
+		language?: "en" | "nl";
+	}): boolean => {
+		const parsed = PublicationMetadataSchema.safeParse(metadata);
+		return (
+			parsed.success &&
+			parsed.data.editionId === editionId &&
+			parsed.data.editionDate === editionDate &&
+			parsed.data.contentType === contentType &&
+			parsed.data.canonicalFilename === canonicalFilename &&
+			(language === undefined || parsed.data.language === language) &&
+			parsed.data.contentHash === computeContentHash(content)
+		);
+	};
+	const parsedCanonicalMetadata = canonicalDocuments.map((artifact) =>
+		PublicationMetadataSchema.safeParse(artifact.metadata),
+	);
+	const canonicalMetadata = parsedCanonicalMetadata.flatMap((result) =>
+		result.success ? [result.data] : [],
+	);
+	const canonicalMetadataCanBeValidated = canonicalDocuments.every(
+		(artifact, index) => {
+			const result = parsedCanonicalMetadata[index];
+			return (
+				result.success &&
+				result.data.lifecycleStatus === "VALIDATED" &&
+				result.data.validationStatus === "passed" &&
+				metadataMatchesArtifact({
+					metadata: result.data,
+					content: artifact.content,
+					contentType: artifact.contentType,
+					canonicalFilename: artifact.canonicalFilename,
+					language: "nl",
+				})
+			);
+		},
+	);
+	const englishArticlesCanBeValidated = metadataMatchesArtifact({
+		metadata: englishArticlesMeta,
+		content: englishArticlesContent,
+		contentType: "english-derivative",
+		canonicalFilename: "article.md",
+		language: "en",
+	});
+	const englishListeningCanBeValidated = metadataMatchesArtifact({
+		metadata: englishListeningMeta,
+		content: englishListeningContent,
+		contentType: "english-listening",
+		canonicalFilename: "listening.md",
+		language: "en",
+	});
+	const sourceMetadataCanBeValidated =
+		canonicalMetadataCanBeValidated &&
+		englishArticlesCanBeValidated &&
+		englishListeningCanBeValidated;
+	const editionContext = input.editionContext;
+	const editionIdentityResult = EditionIdentitySchema.safeParse({
+		editionId,
+		editionDate,
+		editionWindow: {
+			editionDate,
+			start: editionContext?.reportingWindow?.startZoned,
+			end: editionContext?.reportingWindow?.endZoned,
+			timezone: editionContext?.timezone,
+			durationHours: editionContext?.reportingWindow?.durationHours,
+		},
+		reportingWindow: {
+			start: editionContext?.reportingWindow?.start,
+			end: editionContext?.reportingWindow?.end,
+			timezone: editionContext?.timezone,
+		},
+	});
+	const groupArticleIds = (
+		getValues: (metadata: PublicationMetadata) => string[],
+	): Array<{ label: string; articleIds: string[] }> => {
+		const groupedArticleIds = new Map<string, Set<string>>();
+		for (const metadata of canonicalMetadata) {
+			if (!metadata.articleId) continue;
+			for (const label of getValues(metadata)) {
+				const articleIds =
+					groupedArticleIds.get(label) ?? new Set<string>();
+				articleIds.add(metadata.articleId);
+				groupedArticleIds.set(label, articleIds);
+			}
+		}
+		return [...groupedArticleIds.entries()]
+			.sort(([firstLabel], [secondLabel]) =>
+				firstLabel.localeCompare(secondLabel),
+			)
+			.map(([label, articleIds]) => ({
+				label,
+				articleIds: [...articleIds].sort(compareEnglishStrings),
+			}));
+	};
+	const availableNavigation = {
+		byTopic: groupArticleIds((metadata) => metadata.topics).map(
+			({ label, articleIds }) => ({ topic: label, articleIds }),
+		),
+		bySource: [],
+		byOrganization: groupArticleIds(
+			(metadata) => metadata.organizations,
+		).map(({ label, articleIds }) => ({ organization: label, articleIds })),
+		byResearchDomain: [],
+	};
+	const dailyIndex =
+		sourceMetadataCanBeValidated &&
+		editionIdentityResult.success &&
+		canonicalMetadata.length === canonicalDocuments.length
+			? DailyIndexSchema.parse(
+					createDailyIndex(
+						editionIdentityResult.data,
+						canonicalDocuments.map((artifact, index) => {
+							const metadata = canonicalMetadata[index];
+							return {
+								contentType: artifact.contentType,
+								artifactId: metadata.artifactId,
+								title: metadata.title,
+								description: metadata.description,
+								lifecycleStatus: metadata.lifecycleStatus,
+								readingTimeMinutes: metadata.readingTimeMinutes,
+								estimatedListeningDurationMinutes:
+									metadata.estimatedListeningDurationMinutes,
+							};
+						}),
+						[
+							{
+								contentType: "english-derivative",
+								artifactId: englishArticlesMeta.artifactId,
+								filename: "article.md",
+								title: englishArticlesMeta.title,
+								description: englishArticlesMeta.description,
+								lifecycleStatus: "VALIDATED",
+								sourceArtifactId:
+									canonicalMetadata[0].artifactId,
+							},
+							{
+								contentType: "english-listening",
+								artifactId: englishListeningMeta.artifactId,
+								filename: "listening.md",
+								title: englishListeningMeta.title,
+								description: englishListeningMeta.description,
+								lifecycleStatus: "VALIDATED",
+								sourceArtifactId:
+									canonicalMetadata[1].artifactId,
+							},
+						],
+						availableNavigation,
+						[],
+						"website-derivatives-assembler",
+					),
+				)
+			: null;
+	const indexContent = dailyIndex ? renderDailyIndexMarkdown(dailyIndex) : "";
 	const linksValid =
+		!!dailyIndex &&
 		verifyLinks(englishArticlesContent, englishArticlesDir) &&
 		verifyLinks(englishListeningContent, englishListeningDir) &&
 		verifyLinks(indexContent, `editions/edition_${editionDate}`);
+	const metadataCanBeValidated = sourceMetadataCanBeValidated && linksValid;
+	const invalidatePreviouslyValidatedMetadata = async (
+		metadata: unknown,
+		metadataPath: string,
+	): Promise<void> => {
+		if (
+			!metadata ||
+			typeof metadata !== "object" ||
+			Array.isArray(metadata)
+		) {
+			return;
+		}
 
-	// Update metadata to VALIDATED status
-	const now = new Date().toISOString();
+		const metadataRecord = metadata as Record<string, unknown>;
+		if (metadataRecord.lifecycleStatus !== "VALIDATED") return;
+		const invalidatedMetadata = {
+			...metadataRecord,
+			lifecycleStatus: "DRAFT",
+			validationStatus: "failed",
+		};
+		await fencedWrite(() =>
+			writeFileSync(
+				metadataPath,
+				JSON.stringify(invalidatedMetadata, null, 2),
+				"utf-8",
+			),
+		);
+		Object.assign(metadataRecord, invalidatedMetadata);
+	};
 
-	if (englishArticlesMeta.artifactId) {
+	let dailyIndexValidated = false;
+	if (metadataCanBeValidated && dailyIndex) {
+		const persistence = await persistDailyIndex(
+			editionDate,
+			indexContent,
+			dailyIndex,
+			{ projectRoot },
+		);
+		const persistedIndex = DailyIndexSchema.safeParse(
+			JSON.parse(readFileSync(indexMetadataPath, "utf-8")),
+		);
+		dailyIndexValidated =
+			persistedIndex.success &&
+			persistedIndex.data.editionId === editionId &&
+			persistedIndex.data.editionDate === editionDate &&
+			persistedIndex.data.contentHash === persistence.contentHash;
+		if (!dailyIndexValidated)
+			throw new Error(
+				"Persisted daily index failed schema or hash verification",
+			);
+	}
+
+	if (metadataCanBeValidated && dailyIndexValidated) {
+		const now = new Date().toISOString();
 		englishArticlesMeta.lifecycleStatus = "VALIDATED";
 		englishArticlesMeta.validationStatus = "passed";
 		englishArticlesMeta.lastSubstantiveUpdateTimestamp = now;
-		const metaPath = `editions/edition_${editionDate}/derivatives/english-articles/article.md.meta.json`;
-		try {
-			writeFileSync(
-				metaPath,
-				JSON.stringify(englishArticlesMeta, null, 2),
-				"utf-8",
-			);
-		} catch {}
-	}
-
-	if (englishListeningMeta.artifactId) {
 		englishListeningMeta.lifecycleStatus = "VALIDATED";
 		englishListeningMeta.validationStatus = "passed";
 		englishListeningMeta.lastSubstantiveUpdateTimestamp = now;
-		const metaPath = `editions/edition_${editionDate}/derivatives/english-listening/listening.md.meta.json`;
-		try {
+		await fencedWrite(() => {
 			writeFileSync(
-				metaPath,
+				englishArticlesMetaPath,
+				JSON.stringify(englishArticlesMeta, null, 2),
+				"utf-8",
+			);
+			writeFileSync(
+				englishListeningMetaPath,
 				JSON.stringify(englishListeningMeta, null, 2),
 				"utf-8",
 			);
-		} catch {}
+		});
+	} else {
+		await invalidatePreviouslyValidatedMetadata(
+			englishArticlesMeta,
+			englishArticlesMetaPath,
+		);
+		await invalidatePreviouslyValidatedMetadata(
+			englishListeningMeta,
+			englishListeningMetaPath,
+		);
 	}
 
-	if (indexMeta.artifactId) {
-		indexMeta.lifecycleStatus = "VALIDATED";
-		indexMeta.validationStatus = "passed";
-		indexMeta.lastSubstantiveUpdateTimestamp = now;
-		indexMeta.contentHash = computeContentHash(indexContent);
-		try {
-			writeFileSync(
-				indexMetaPath,
-				JSON.stringify(indexMeta, null, 2),
-				"utf-8",
-			);
-		} catch {}
-	}
-
-	// Verify all three have VALIDATED status
+	// The daily index is navigational metadata, so H02's workflow validation
+	// result records its status instead of adding lifecycle fields to its schema.
 	const allValidated =
+		metadataCanBeValidated &&
+		dailyIndexValidated &&
 		englishArticlesMeta.lifecycleStatus === "VALIDATED" &&
-		englishListeningMeta.lifecycleStatus === "VALIDATED" &&
-		indexMeta.lifecycleStatus === "VALIDATED" &&
-		linksValid;
+		englishListeningMeta.lifecycleStatus === "VALIDATED";
+	const outputArtifacts: ArtifactRef[] = allValidated
+		? [
+				["final-english-articles", englishArticlePath],
+				["final-english-articles-metadata", englishArticlesMetaPath],
+				["final-english-listening", englishListeningPath],
+				["final-english-listening-metadata", englishListeningMetaPath],
+				["final-daily-index", indexPath],
+				["final-daily-index-metadata", indexMetadataPath],
+			].map(([artifactId, path]) => ({
+				artifactId,
+				path,
+				required: true,
+				contentHash: computeContentHash(readFileSync(path, "utf8")),
+			}))
+		: [];
 
 	return {
+		outputArtifacts,
 		assembled: allValidated,
 		editionDate,
 		editionId,
@@ -899,12 +1240,21 @@ export async function assembleWebsiteDerivatives(input: any): Promise<any> {
 				status: englishListeningMeta.lifecycleStatus,
 			},
 			{
-				artifactId: indexMeta.artifactId,
+				artifactId: "daily-index",
 				path: `editions/edition_${editionDate}/index.md`,
-				status: indexMeta.lifecycleStatus,
+				status: dailyIndexValidated ? "VALIDATED" : "MISSING",
 			},
 		],
 		linksValid,
+		validationResults: [
+			{
+				gate: "daily-index-schema-and-readback",
+				passed: dailyIndexValidated,
+				details: dailyIndexValidated
+					? "Daily index schema and content hash verified after persistence."
+					: "Daily index was not persisted and verified.",
+			},
+		],
 		assembledAt: new Date().toISOString(),
 		assembledBy: "website-derivatives-assembler",
 	};

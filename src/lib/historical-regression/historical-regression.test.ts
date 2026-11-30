@@ -762,6 +762,114 @@ describe("Idempotency and persistence", () => {
 		);
 	});
 
+	it("does not persist a report after its workflow lock is replaced", async () => {
+		const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const { claimEditionLock, withOwnedEditionLock } =
+			await import("../workflow-orchestrator/edition-lock.js");
+		const { runWithEditionWriteFence } =
+			await import("../workflow-orchestrator/write-fence.js");
+		const originalWorkingDirectory = process.cwd();
+		const testRoot = await mkdtemp(
+			join(tmpdir(), "historical-regression-write-fence-"),
+		);
+
+		try {
+			process.chdir(testRoot);
+			const editionId = `edition_${EDITION}`;
+			const owner = await claimEditionLock(editionId, false);
+			const store = createHistoricalRegressionStore(
+				join(testRoot, "historical-regression"),
+			);
+
+			let signalExecutionStarted!: () => void;
+			let allowReportPersistence!: () => void;
+			const executionStarted = new Promise<void>((resolve) => {
+				signalExecutionStarted = resolve;
+			});
+			const persistencePermission = new Promise<void>((resolve) => {
+				allowReportPersistence = resolve;
+			});
+
+			const staleExecution = runWithEditionWriteFence(
+				(publish) => withOwnedEditionLock(owner, publish),
+				async () => {
+					signalExecutionStarted();
+					await persistencePermission;
+					return store.saveReport(baseResult.report);
+				},
+			);
+
+			await executionStarted;
+			await claimEditionLock(editionId, true);
+			allowReportPersistence();
+
+			await expect(staleExecution).rejects.toThrow(
+				"CONCURRENT_EXECUTION",
+			);
+			await expect(
+				readdir(join(testRoot, "historical-regression")),
+			).rejects.toMatchObject({ code: "ENOENT" });
+		} finally {
+			process.chdir(originalWorkingDirectory);
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
+	it("does not append traceability after its workflow lock is replaced", async () => {
+		const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const { claimEditionLock, withOwnedEditionLock } =
+			await import("../workflow-orchestrator/edition-lock.js");
+		const { runWithEditionWriteFence } =
+			await import("../workflow-orchestrator/write-fence.js");
+		const originalWorkingDirectory = process.cwd();
+		const testRoot = await mkdtemp(
+			join(tmpdir(), "historical-traceability-write-fence-"),
+		);
+
+		try {
+			process.chdir(testRoot);
+			const editionId = `edition_${EDITION}`;
+			const owner = await claimEditionLock(editionId, false);
+			const store = createHistoricalRegressionStore(
+				join(testRoot, "historical-regression"),
+			);
+
+			let signalExecutionStarted!: () => void;
+			let allowTraceabilityAppend!: () => void;
+			const executionStarted = new Promise<void>((resolve) => {
+				signalExecutionStarted = resolve;
+			});
+			const persistencePermission = new Promise<void>((resolve) => {
+				allowTraceabilityAppend = resolve;
+			});
+
+			const staleExecution = runWithEditionWriteFence(
+				(publish) => withOwnedEditionLock(owner, publish),
+				async () => {
+					signalExecutionStarted();
+					await persistencePermission;
+					return store.appendTraceability(baseResult.report);
+				},
+			);
+
+			await executionStarted;
+			await claimEditionLock(editionId, true);
+			allowTraceabilityAppend();
+
+			await expect(staleExecution).rejects.toThrow(
+				"CONCURRENT_EXECUTION",
+			);
+			await expect(
+				readdir(join(testRoot, "historical-regression")),
+			).rejects.toMatchObject({ code: "ENOENT" });
+		} finally {
+			process.chdir(originalWorkingDirectory);
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
 	it("appends traceability records exactly once across reruns", async () => {
 		await run({ now: "2025-01-15T06:10:00Z" });
 		await run({ now: "2025-01-15T06:20:00Z" });

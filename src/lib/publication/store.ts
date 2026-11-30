@@ -8,6 +8,8 @@
 import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
+import { compareEnglishStrings } from "../string-order.js";
 import {
 	type PublicationMetadata,
 	type DailyIndex,
@@ -24,10 +26,31 @@ import {
 	getEditionDir,
 	getAllCanonicalPaths,
 	getDailyIndexPath,
+	getDerivativesDir,
+	getEnglishArticlesDir,
+	getEnglishListeningDir,
+	getListeningNarrativePath,
+	getNewsletterPath,
+	getResearchAuditPath,
 } from "./paths.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, "..", "..", "..");
+
+// Iterate Unicode code points so supplementary characters stay intact.
+// See https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/codePointAt.
+function containsControlCharacter(value: string): boolean {
+	for (const character of value) {
+		const codePoint = character.codePointAt(0);
+		if (
+			codePoint !== undefined &&
+			(codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f))
+		) {
+			return true;
+		}
+	}
+	return false;
+}
 
 /** Ensure a directory exists. */
 async function ensureDir(dirPath: string): Promise<void> {
@@ -37,11 +60,17 @@ async function ensureDir(dirPath: string): Promise<void> {
 /** Atomic write: write to temp file, then rename. */
 async function atomicWrite(filePath: string, content: string): Promise<void> {
 	const dir = dirname(filePath);
-	await ensureDir(dir);
 
 	const tempPath = `${filePath}.tmp.${Date.now()}.${Math.random().toString(36).slice(2)}`;
-	await fs.writeFile(tempPath, content, "utf8");
-	await fs.rename(tempPath, filePath);
+	await fencedWrite(async () => {
+		await ensureDir(dir);
+		await fs.writeFile(tempPath, content, { encoding: "utf8", flag: "wx" });
+		try {
+			await fs.rename(tempPath, filePath);
+		} finally {
+			await fs.rm(tempPath, { force: true });
+		}
+	});
 }
 
 /** Read file with UTF-8 encoding. */
@@ -77,12 +106,51 @@ export async function persistPublicationArtifact(
 	artifactPath: string,
 	markdownContent: string,
 	metadata: PublicationMetadata,
+	options: { projectRoot?: string } = {},
 ): Promise<{ contentHash: string; metadataHash: string }> {
-	const fullArtifactPath = join(PROJECT_ROOT, artifactPath);
-	const metadataPath = `${fullArtifactPath}.meta.json`;
-
-	// Validate metadata
 	const validatedMetadata = validatePublicationMetadata(metadata);
+	if (
+		validatedMetadata.editionDate !== editionDate ||
+		validatedMetadata.editionId !== `edition_${editionDate}`
+	) {
+		throw new Error("Publication metadata does not match the edition");
+	}
+	const { canonicalFilename, contentType } = validatedMetadata;
+	const derivativesDir = getDerivativesDir(editionDate);
+	const destinations: Record<PublicationMetadata["contentType"], string[]> = {
+		newsletter: [getNewsletterPath(editionDate)],
+		"research-audit": [getResearchAuditPath(editionDate)],
+		"listening-narrative": [getListeningNarrativePath(editionDate)],
+		"daily-index": [getDailyIndexPath(editionDate)],
+		"english-derivative": [
+			`${derivativesDir}/english-articles/article.md`,
+			`${getEnglishArticlesDir(editionDate)}/${canonicalFilename}`,
+		],
+		"english-listening": [
+			`${derivativesDir}/english-listening/listening.md`,
+			`${getEnglishListeningDir(editionDate)}/${canonicalFilename}`,
+		],
+	};
+	if (
+		!/^[^/\\]+\.md$/u.test(canonicalFilename) ||
+		containsControlCharacter(canonicalFilename) ||
+		!destinations[contentType].includes(artifactPath) ||
+		!artifactPath.endsWith(`/${canonicalFilename}`)
+	) {
+		throw new Error("Invalid publication destination");
+	}
+	if (
+		typeof markdownContent !== "string" ||
+		!markdownContent.trim() ||
+		markdownContent.includes("\0")
+	) {
+		throw new Error("Publication content must be non-empty Markdown text");
+	}
+	const fullArtifactPath = join(
+		options.projectRoot ?? PROJECT_ROOT,
+		artifactPath,
+	);
+	const metadataPath = `${fullArtifactPath}.meta.json`;
 
 	// Compute hashes
 	const contentHash = computeContentHash(markdownContent);
@@ -128,8 +196,12 @@ export async function persistDailyIndex(
 	editionDate: string,
 	markdownContent: string,
 	index: DailyIndex,
+	options: { projectRoot?: string } = {},
 ): Promise<{ contentHash: string; metadataHash: string }> {
-	const indexPath = join(PROJECT_ROOT, getDailyIndexPath(editionDate));
+	const indexPath = join(
+		options.projectRoot ?? PROJECT_ROOT,
+		getDailyIndexPath(editionDate),
+	);
 	const metadataPath = `${indexPath}.meta.json`;
 
 	// Surgical fix: Build the complete index object from the raw input (which comes from createDailyIndex
@@ -368,7 +440,7 @@ export async function listEditionDirectories(): Promise<string[]> {
 		return entries
 			.filter((e) => e.isDirectory() && e.name.startsWith("edition_"))
 			.map((e) => e.name.replace("edition_", ""))
-			.sort();
+			.sort(compareEnglishStrings);
 	} catch {
 		return [];
 	}

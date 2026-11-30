@@ -55,7 +55,6 @@ export async function buildDossier(input: any): Promise<any> {
 	const { FactDossierStore, DEFAULT_FACT_DOSSIER_DIR } =
 		await import("./store.js");
 	const store = new FactDossierStore(DEFAULT_FACT_DOSSIER_DIR);
-	await store.initialize();
 	const saveResult = await store.save(dossier);
 
 	// Return in workflow engine expected format

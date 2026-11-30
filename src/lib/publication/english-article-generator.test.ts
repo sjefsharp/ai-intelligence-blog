@@ -753,6 +753,11 @@ describe("English Article Generator — Output Validation", () => {
 		expect(result.markdown).toContain("## Further Reading");
 		expect(result.markdown).toContain("## References");
 		expect(result.markdown).toContain("Canonical Dutch publications");
+		expect(result.markdown).toContain("../../canonical/publication.md");
+		expect(result.markdown).toContain("../../canonical/research-audit.md");
+		expect(result.markdown).toContain(
+			"../../canonical/AI Daily Intelligence — 2025-01-15.md",
+		);
 	});
 });
 

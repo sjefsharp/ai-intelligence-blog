@@ -23,9 +23,11 @@ export * from "./audit-renderer.js";
 
 import { createBookDeltaEngine } from "./engine.js";
 import type { BookDeltaEngineConfig } from "./engine.js";
+import { getArtifactPath, getEvaluationResultPath } from "./store.js";
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { randomBytes, createHash } from "crypto";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 /**
  * Evaluate Book Delta (G03_BOOK_DELTA_EVALUATION).
@@ -170,25 +172,31 @@ export async function evaluateBookDelta(input: any): Promise<any> {
 
 	// Persist evaluation result
 	const evalDir = "data/book-delta/evaluations";
-	mkdirSync(evalDir, { recursive: true });
 	const evalPath = join(
 		evalDir,
 		`edition_${input.editionDate}_${evaluationResult.evaluationId}.json`,
 	);
-	writeFileSync(evalPath, JSON.stringify(evaluationResult, null, 2), "utf-8");
+	await fencedWrite(async () => {
+		mkdirSync(evalDir, { recursive: true });
+		writeFileSync(
+			evalPath,
+			JSON.stringify(evaluationResult, null, 2),
+			"utf-8",
+		);
+	});
 
 	return {
 		outputArtifacts: [
 			{
 				artifactId: "book-delta",
-				path: "data/book-delta/book-delta-artifact.json",
+				path: getArtifactPath(editionDate),
 				description:
 					"Updated BookDeltaArtifact with new/verified proposals",
 				required: true,
 			},
 			{
 				artifactId: "book-delta-evaluation",
-				path: evalPath,
+				path: getEvaluationResultPath(editionDate),
 				description: "BookDeltaEvaluationResult",
 				required: true,
 			},

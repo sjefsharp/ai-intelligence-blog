@@ -26,6 +26,7 @@ import {
 	EDITORIAL_SELECTION_ID_PREFIX,
 	type EditorialSelectionManifest,
 } from "./schema.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 export const DEFAULT_EDITORIAL_SELECTION_DIR = "data/editorial-selection";
 
@@ -131,6 +132,12 @@ export class EditorialSelectionStore {
 	 * content is a no-op.
 	 */
 	async saveManifest(
+		manifest: EditorialSelectionManifest,
+	): Promise<SaveManifestResult> {
+		return fencedWrite(() => this.saveManifestWhileOwned(manifest));
+	}
+
+	private async saveManifestWhileOwned(
 		manifest: EditorialSelectionManifest,
 	): Promise<SaveManifestResult> {
 		await this.initialize();

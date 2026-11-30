@@ -11,7 +11,7 @@
  * - Execution delay invariance (window fixed by edition date, not execution time)
  */
 
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import {
 	getEditorialWindow,
 	isInEditorialWindow,
@@ -19,7 +19,126 @@ import {
 	getEditorialWindows,
 	EDITORIAL_TIMEZONE,
 	EDITORIAL_WINDOW_HOUR,
+	validateKnowledgeRegisters,
 } from "./editorial-window";
+import { loadThesaurusArtifact } from "./thesaurus/store.js";
+import {
+	checkBookDeltaArtifactsExist,
+	readBookDeltaArtifact,
+} from "./book-delta/store.js";
+import {
+	readRegister,
+	validateRegister,
+} from "./architecture-principles/store.js";
+
+vi.mock(import("./thesaurus/store.js"), () => ({
+	loadThesaurusArtifact: vi.fn(),
+}));
+vi.mock(import("./architecture-principles/store.js"), () => ({
+	readRegister: vi.fn(),
+	validateRegister: vi.fn(),
+}));
+vi.mock(import("./book-delta/store.js"), () => ({
+	checkBookDeltaArtifactsExist: vi.fn(),
+	readBookDeltaArtifact: vi.fn(),
+}));
+
+describe("Persistent knowledge register validation", () => {
+	beforeEach(() => {
+		vi.resetAllMocks();
+	});
+
+	it("validates persisted register locations and the current edition artifact", async () => {
+		vi.mocked(loadThesaurusArtifact).mockResolvedValue({
+			entries: [{}, {}],
+		} as never);
+		vi.mocked(readRegister).mockResolvedValue({
+			principles: [{}, {}, {}],
+		} as never);
+		vi.mocked(validateRegister).mockResolvedValue({
+			valid: true,
+			errors: [],
+		});
+		vi.mocked(checkBookDeltaArtifactsExist).mockResolvedValue({
+			artifactExists: true,
+			evaluationExists: true,
+			knowledgeContinuityExists: true,
+			proposalCount: 1,
+		});
+		vi.mocked(readBookDeltaArtifact).mockResolvedValue({
+			proposals: [{}],
+		} as never);
+
+		const result = await validateKnowledgeRegisters({
+			editionDate: "2099-01-15",
+		});
+
+		expect(result["knowledge-register-status"]).toEqual({
+			thesaurus: { exists: true, valid: true, entries: 2 },
+			architecturePrinciples: { exists: true, valid: true, entries: 3 },
+			bookDelta: { exists: true, valid: true, entries: 1 },
+		});
+		expect(result).toMatchObject({
+			outputArtifacts: [
+				{
+					artifactId: "knowledge-register-status",
+					path: "memory://knowledge-register-status",
+					required: true,
+				},
+			],
+		});
+		expect(readBookDeltaArtifact).toHaveBeenCalledWith("2099-01-15");
+	});
+
+	it("reports absent register artifacts without failing validation", async () => {
+		vi.mocked(loadThesaurusArtifact).mockResolvedValue(null);
+		vi.mocked(readRegister).mockResolvedValue(null);
+		vi.mocked(checkBookDeltaArtifactsExist).mockResolvedValue({
+			artifactExists: false,
+			evaluationExists: false,
+			knowledgeContinuityExists: false,
+			proposalCount: 0,
+		});
+
+		const result = await validateKnowledgeRegisters({
+			editionDate: "2099-01-15",
+		});
+
+		expect(result["knowledge-register-status"]).toEqual({
+			thesaurus: { exists: false, valid: false, entries: 0 },
+			architecturePrinciples: { exists: false, valid: false, entries: 0 },
+			bookDelta: { exists: false, valid: false, entries: 0 },
+		});
+	});
+
+	it("reports corrupt persisted registers as present but invalid", async () => {
+		vi.mocked(loadThesaurusArtifact).mockRejectedValue(
+			new Error("thesaurus hash mismatch"),
+		);
+		vi.mocked(readRegister).mockRejectedValue(
+			new Error("malformed architecture register"),
+		);
+		vi.mocked(checkBookDeltaArtifactsExist).mockResolvedValue({
+			artifactExists: true,
+			evaluationExists: false,
+			knowledgeContinuityExists: false,
+			proposalCount: 0,
+		});
+		vi.mocked(readBookDeltaArtifact).mockRejectedValue(
+			new Error("invalid Book Delta artifact"),
+		);
+
+		const result = await validateKnowledgeRegisters({
+			editionDate: "2099-01-15",
+		});
+
+		expect(result["knowledge-register-status"]).toEqual({
+			thesaurus: { exists: true, valid: false, entries: 0 },
+			architecturePrinciples: { exists: true, valid: false, entries: 0 },
+			bookDelta: { exists: true, valid: false, entries: 0 },
+		});
+	});
+});
 
 describe("Editorial Window — Core Behavior", () => {
 	it("returns correct window for a normal CET day (2025-01-15)", () => {

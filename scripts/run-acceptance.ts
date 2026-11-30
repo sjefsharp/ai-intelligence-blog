@@ -25,7 +25,7 @@
 
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { readdirSync, readFileSync } from "fs";
 
 import {
@@ -46,6 +46,7 @@ import {
 } from "../src/lib/publication-acceptance/report-generator.js";
 import { loadKnowledgeContinuityEvidence } from "../src/lib/publication-acceptance/knowledge-continuity-evidence.js";
 import { resolveAcceptanceDataRoot } from "../src/lib/publication-acceptance/acceptance-data-root.js";
+import { compareEnglishStrings } from "../src/lib/string-order.js";
 import {
 	getEditorialWindow,
 	EDITORIAL_TIMEZONE,
@@ -664,6 +665,48 @@ function loadCrossLanguageConsistencyResult(
 	};
 }
 
+function loadLatestWorkflowManifest(
+	manifestDirectory: string,
+	manifestFilenames: string[],
+): unknown {
+	const candidates = manifestFilenames.map((filename) => {
+		const manifest: unknown = JSON.parse(
+			readFileSync(join(manifestDirectory, filename), "utf-8"),
+		);
+		if (
+			typeof manifest !== "object" ||
+			manifest === null ||
+			!("requestedAt" in manifest) ||
+			typeof manifest.requestedAt !== "string"
+		) {
+			throw new Error(
+				`Workflow manifest ${filename} has no request timestamp`,
+			);
+		}
+
+		// Date.parse returns NaN for invalid strings; do not fall back to filenames.
+		// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/parse
+		const requestedAt = Date.parse(manifest.requestedAt);
+		if (!Number.isFinite(requestedAt)) {
+			throw new Error(
+				`Workflow manifest ${filename} has an invalid request timestamp`,
+			);
+		}
+
+		return { filename, manifest, requestedAt };
+	});
+
+	return (
+		// A fixed locale stabilizes filename ties across hosts.
+		// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/localeCompare
+		candidates.sort(
+			(left, right) =>
+				right.requestedAt - left.requestedAt ||
+				right.filename.localeCompare(left.filename, "en"),
+		)[0]?.manifest ?? null
+	);
+}
+
 /**
  * Load workflow manifest from output directory.
  */
@@ -675,6 +718,7 @@ function loadWorkflowManifest(
 	try {
 		// Find the workflow manifest in the output directory
 		const editionId = `edition_${editionDate}`;
+		const manifestFilenamePrefix = `${editionId}_wfr_`;
 
 		// If outputDir is provided (edition-specific run directory), look there first
 		const searchDirs: string[] = [];
@@ -693,7 +737,7 @@ function loadWorkflowManifest(
 			try {
 				runDirs = readdirSync(outputDir)
 					.filter((d) => d.startsWith(`${editionDate}_sched_`))
-					.sort()
+					.sort(compareEnglishStrings)
 					.reverse();
 			} catch {
 				continue;
@@ -702,34 +746,31 @@ function loadWorkflowManifest(
 			if (runDirs.length === 0) {
 				// If no run directories, maybe outputDir IS the run directory
 				// Check if outputDir contains manifest files directly
-				const manifestFiles = readdirSync(outputDir)
-					.filter(
-						(f) => f.endsWith(".json") && f.startsWith(editionId),
-					)
-					.sort()
-					.reverse();
+				const manifestFiles = readdirSync(outputDir).filter(
+					(f) =>
+						f.endsWith(".json") &&
+						f.startsWith(manifestFilenamePrefix),
+				);
 
 				if (manifestFiles.length > 0) {
-					const manifestPath = join(outputDir, manifestFiles[0]);
-					const content = readFileSync(manifestPath, "utf-8");
-					return JSON.parse(content);
+					return loadLatestWorkflowManifest(outputDir, manifestFiles);
 				}
 				continue;
 			}
 
 			for (const runDir of runDirs) {
 				const latestRunDir = join(outputDir, runDir);
-				const manifestFiles = readdirSync(latestRunDir)
-					.filter(
-						(f) => f.endsWith(".json") && f.startsWith(editionId),
-					)
-					.sort()
-					.reverse();
+				const manifestFiles = readdirSync(latestRunDir).filter(
+					(f) =>
+						f.endsWith(".json") &&
+						f.startsWith(manifestFilenamePrefix),
+				);
 
 				if (manifestFiles.length > 0) {
-					const manifestPath = join(latestRunDir, manifestFiles[0]);
-					const content = readFileSync(manifestPath, "utf-8");
-					return JSON.parse(content);
+					return loadLatestWorkflowManifest(
+						latestRunDir,
+						manifestFiles,
+					);
 				}
 			}
 		}
@@ -1020,15 +1061,18 @@ async function main(): Promise<void> {
 	if (options.mode !== "DRY_RUN") {
 		try {
 			const finalizedReport = finalizeReport(report);
-			const finalizedDecision = finalizeDecision({
-				...decision,
-				acceptanceReportLocation: `data/acceptance-reports/${editionId}_${finalizedReport.reportId}.json`,
-			});
-
 			const reportResult = await persistAcceptanceReport(
 				finalizedReport,
 				options.outputDir,
 			);
+			const projectRoot = join(__dirname, "..");
+			const finalizedDecision = finalizeDecision({
+				...decision,
+				acceptanceReportLocation: relative(
+					projectRoot,
+					reportResult.reportPath,
+				),
+			});
 			const decisionResult = await persistAcceptanceDecision(
 				finalizedDecision,
 				options.outputDir,
@@ -1038,6 +1082,7 @@ async function main(): Promise<void> {
 			decisionPath = decisionResult.decisionPath;
 
 			// Update report with persistence info
+			report.contentHash = reportResult.contentHash;
 			report.persistenceReadback = {
 				persisted: true,
 				readbackVerified: true,

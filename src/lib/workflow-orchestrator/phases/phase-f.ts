@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { randomBytes, createHash } from "crypto";
-
+import { fencedWrite } from "../write-fence.js";
 interface RepairAction {
 	repairActionId: string;
 	criterionId: string;
@@ -203,27 +203,35 @@ export async function executeBoundedRepairs(input: PhaseFInput): Promise<any> {
 
 	// Persist repair record
 	const outputDir = `data/quality/repairs`;
-	mkdirSync(outputDir, { recursive: true });
 	const recordPath = join(
 		outputDir,
 		`edition_${editionDate}_${repairRecord.repairRecordId}.json`,
 	);
-	writeFileSync(recordPath, JSON.stringify(repairRecord, null, 2), "utf-8");
-
 	// Also write repair actions for downstream consumption
 	const actionsPath = join(
 		outputDir,
 		`edition_${editionDate}_actions_${repairRecord.repairRecordId}.json`,
 	);
-	writeFileSync(
-		actionsPath,
-		JSON.stringify(
-			{ repairActions, iterationBudget: repairRecord.iterationBudget },
-			null,
-			2,
-		),
-		"utf-8",
-	);
+	await fencedWrite(() => {
+		mkdirSync(outputDir, { recursive: true });
+		writeFileSync(
+			recordPath,
+			JSON.stringify(repairRecord, null, 2),
+			"utf-8",
+		);
+		writeFileSync(
+			actionsPath,
+			JSON.stringify(
+				{
+					repairActions,
+					iterationBudget: repairRecord.iterationBudget,
+				},
+				null,
+				2,
+			),
+			"utf-8",
+		);
+	});
 
 	return {
 		outputArtifacts: [

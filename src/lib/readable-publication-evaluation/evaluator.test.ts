@@ -49,6 +49,7 @@ import {
 	fixture17_contradictoryNumbers_en,
 	fixture18_quietEdition,
 } from "./fixtures.js";
+import { evaluateReadablePublication } from "./index.js";
 
 // Mock the LLM client
 vi.mock("../free-llm-client.js", () => ({
@@ -772,6 +773,29 @@ describe("Readable Publication Quality Evaluation — Schema Generation", () => 
 });
 
 describe("Readable Publication Quality Evaluation — Integration with Publication Module", () => {
+	it("uses the repaired fact dossier input", async () => {
+		const baseInput = createMockInput(
+			fixture18_quietEdition,
+			"Synthetic research audit for repaired dossier binding.",
+		);
+		const report = await evaluateReadablePublication({
+			editionDate: baseInput.editionDate,
+			"newsletter-md": {
+				markdown: baseInput.dutchPublicationMarkdown,
+				artifactId: baseInput.dutchPublicationArtifactId,
+			},
+			"research-audit-md": {
+				markdown: baseInput.englishPublicationMarkdown,
+				artifactId: baseInput.englishPublicationArtifactId,
+			},
+			"repaired-fact-dossier": baseInput.factDossier,
+			"resolved-editorial-manifest": baseInput.editorialManifest,
+			validationMode: true,
+		});
+
+		expect(report.factDossierId).toBe(baseInput.factDossier.dossierId);
+	});
+
 	it("can be imported from publication module index", async () => {
 		// This test will pass once the publication module exports the readable evaluation
 		const publicationModule = await import("../publication/index.js");

@@ -8,6 +8,38 @@
 
 import type { BookDeltaEvaluationResult } from "./schema.js";
 
+const SECTION_HEADING =
+	"## Kennisregister Wijzigingen & Book Delta Voorstellen";
+
+/** Insert the edition's persisted result without duplicating an earlier section. */
+export function updateBookDeltaAuditSection(
+	markdown: string,
+	editionDate: string,
+	evaluation: BookDeltaEvaluationResult,
+): string {
+	if (
+		evaluation.editionDate !== editionDate ||
+		evaluation.editionId !== `edition_${editionDate}` ||
+		!evaluation.evaluationPerformed
+	) {
+		throw new Error(
+			`No completed Book Delta evaluation for ${editionDate}`,
+		);
+	}
+	const lines = markdown.split(/\r?\n/u);
+	const previousStart = lines.indexOf(SECTION_HEADING);
+	if (previousStart < 0)
+		return `${markdown.trimEnd()}\n\n${renderBookDeltaAuditSection(editionDate, evaluation).join("\n")}`;
+	const nextHeading = lines.findIndex(
+		(line, index) => index > previousStart && /^#{1,2} /u.test(line),
+	);
+	return [
+		...lines.slice(0, previousStart),
+		...renderBookDeltaAuditSection(editionDate, evaluation),
+		...(nextHeading < 0 ? [] : lines.slice(nextHeading)),
+	].join("\n");
+}
+
 /**
  * Render the "## Kennisregister Wijzigingen & Book Delta Voorstellen" section.
  *
@@ -18,10 +50,7 @@ export function renderBookDeltaAuditSection(
 	editionDate: string,
 	evaluation: BookDeltaEvaluationResult | null | undefined,
 ): string[] {
-	const lines: string[] = [
-		"## Kennisregister Wijzigingen & Book Delta Voorstellen",
-		"",
-	];
+	const lines: string[] = [SECTION_HEADING, ""];
 
 	if (!evaluation || !evaluation.evaluationPerformed) {
 		lines.push(

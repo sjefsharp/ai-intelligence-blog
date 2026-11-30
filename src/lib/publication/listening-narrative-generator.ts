@@ -14,7 +14,6 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { promises as fs } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +36,13 @@ import {
 	createFreeLLMClient,
 	type LLMClientConfig,
 } from "../free-llm-client.js";
+import {
+	loadNarrativeCheckpoint,
+	writeNarrativeCheckpoint,
+	type GenerationCheckpoint,
+	type NarrativeSegment,
+} from "./narrative-checkpoint.js";
+import { compareEnglishStrings } from "../string-order.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -64,36 +70,6 @@ export interface ListeningNarrativeGenerationInput {
 	editorialManifest: EditorialSelectionManifest;
 	historicalRegression: HistoricalRegressionReport | null;
 	stories: ListeningStoryContext[];
-}
-
-/**
- * LLM-assisted narrative segment
- */
-interface NarrativeSegment {
-	type: "opening" | "story" | "transition" | "reorientation" | "conclusion";
-	content: string;
-	claimIds: string[];
-	sourceIds: string[];
-}
-
-/**
- * Generation checkpoint state
- */
-interface GenerationCheckpoint {
-	id: string;
-	editionDate: string;
-	step: number;
-	totalSteps: number;
-	completedSegments: NarrativeSegment[];
-	processedStoryIds: string[];
-	llmStats: {
-		requests: number;
-		tokens: number;
-		providersUsed: string[];
-		cacheHits: number;
-	};
-	errors: string[];
-	timestamp: number;
 }
 
 /**
@@ -165,7 +141,7 @@ export async function loadListeningNarrativeGenerationInput(
 	const editorialFilesList = await readdir(editorialDir);
 	const manifestFiles = editorialFilesList
 		.filter((f) => f.startsWith(`${editionDate}_`) && f.endsWith(".json"))
-		.sort();
+		.sort(compareEnglishStrings);
 	if (manifestFiles.length === 0) {
 		throw new Error(
 			`No editorial selection manifest found for ${editionDate}`,
@@ -185,7 +161,7 @@ export async function loadListeningNarrativeGenerationInput(
 			.filter(
 				(f) => f.startsWith(`${editionDate}_`) && f.endsWith(".json"),
 			)
-			.sort();
+			.sort(compareEnglishStrings);
 		if (regressionFiles.length > 0) {
 			const latestRegression =
 				regressionFiles[regressionFiles.length - 1];
@@ -391,11 +367,14 @@ Tot morgen, bij de volgende AI Intelligence briefing.
 		"listening-narrative",
 		editionDate,
 	);
-	await fs.mkdir(checkpointDir, { recursive: true });
 
 	let checkpoint: GenerationCheckpoint | null = null;
 	if (options.resumeFromCheckpoint) {
-		checkpoint = await loadCheckpoint(options.resumeFromCheckpoint);
+		checkpoint = await loadNarrativeCheckpoint(
+			checkpointDir,
+			editionDate,
+			options.resumeFromCheckpoint,
+		);
 	}
 
 	// Initialize generation state
@@ -1344,35 +1323,7 @@ async function saveCheckpoint(
 		timestamp: Date.now(),
 	};
 
-	const checkpointPath = join(checkpointDir, `${checkpoint.id}.json`);
-	await fs.writeFile(
-		checkpointPath,
-		JSON.stringify(checkpoint, null, 2),
-		"utf-8",
-	);
-}
-
-/**
- * Load checkpoint for resumability
- */
-async function loadCheckpoint(
-	checkpointId: string,
-): Promise<GenerationCheckpoint | null> {
-	try {
-		const checkpointDir = join(
-			DATA_DIR,
-			"checkpoints",
-			"listening-narrative",
-		);
-		const files = await fs.readdir(checkpointDir);
-		const file = files.find((f) => f.startsWith(checkpointId));
-		if (!file) return null;
-
-		const content = await fs.readFile(join(checkpointDir, file), "utf-8");
-		return JSON.parse(content);
-	} catch {
-		return null;
-	}
+	await writeNarrativeCheckpoint(checkpointDir, checkpoint);
 }
 
 /**

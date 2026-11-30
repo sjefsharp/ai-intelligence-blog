@@ -12,6 +12,11 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { z } from "astro/zod";
+import {
+	PrincipleDeltaSchema,
+	PrinciplesKnowledgeContinuityResultSchema,
+} from "../architecture-principles/schema.js";
 
 import type { KnowledgeContinuityResult } from "./evaluator.js";
 import {
@@ -23,9 +28,46 @@ import {
 	type BookDeltaArtifact,
 } from "../book-delta/index.js";
 import { getResearchAuditPath } from "../publication/paths.js";
+import { renderBookDeltaAuditSection } from "../book-delta/audit-renderer.js";
+import { hasMatchingPersistedRecordHash } from "../persisted-record-hash.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, "..", "..", "..");
+const evaluationMetadata = z.object({
+	evaluationId: z.string(),
+	editionDate: z.string(),
+	editionId: z.string(),
+	evaluatedAt: z.iso.datetime(),
+	evaluatedBy: z.string().min(1),
+	contentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+});
+const thesaurusEvaluationSchema = evaluationMetadata
+	.extend({
+		proposalsProcessed: z.number().int().nonnegative(),
+		proposalsAccepted: z.number().int().nonnegative(),
+		proposalsRejected: z.number().int().nonnegative(),
+		results: z.array(
+			z.object({
+				success: z.boolean(),
+				errors: z.array(z.string()),
+				changes: z.array(z.unknown()),
+			}),
+		),
+	})
+	.refine((record) => {
+		const accepted = record.results.filter(
+			(result) => result.success,
+		).length;
+		return (
+			record.proposalsProcessed === record.results.length &&
+			record.proposalsAccepted === accepted &&
+			record.proposalsRejected === record.results.length - accepted
+		);
+	});
+const principlesEvaluationSchema = evaluationMetadata.extend({
+	delta: PrincipleDeltaSchema,
+	knowledgeContinuityResult: PrinciplesKnowledgeContinuityResultSchema,
+});
 
 export interface KnowledgeContinuityEvidence {
 	editionDate: string;
@@ -45,18 +87,66 @@ function readJson(path: string): Record<string, unknown> | null {
 	}
 }
 
-/** Find the single most recent file matching a prefix in a directory. */
-function findLatestFile(dir: string, prefix: string): string | null {
+/** Find the most recent matching record by its persisted timestamp. */
+function findLatestFile(
+	dir: string,
+	prefix: string,
+	timestampField: "evaluatedAt" | "generatedAt",
+): string | null {
 	try {
-		const matches = readdirSync(dir)
-			.filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
-			.sort();
-		return matches.length > 0
-			? join(dir, matches[matches.length - 1])
-			: null;
+		const matchingFiles = readdirSync(dir).filter(
+			(filename) =>
+				filename.startsWith(prefix) && filename.endsWith(".json"),
+		);
+		const matches = matchingFiles.flatMap((filename) => {
+			const timestamp = readJson(join(dir, filename))?.[timestampField];
+			if (
+				typeof timestamp !== "string" ||
+				!Number.isFinite(Date.parse(timestamp))
+			)
+				return [];
+			return [{ filename, timestamp }];
+		});
+		if (matches.length === 0 || matches.length !== matchingFiles.length)
+			return null;
+
+		matches.sort(
+			(left, right) =>
+				Date.parse(left.timestamp) - Date.parse(right.timestamp) ||
+				left.filename.localeCompare(right.filename, "en"),
+		);
+		const latestMatch = matches.at(-1);
+		return latestMatch ? join(dir, latestMatch.filename) : null;
 	} catch {
 		return null;
 	}
+}
+
+/** Read an edition-matched evaluation, not just a similarly named file. */
+function readEditionEvaluation<T extends z.infer<typeof evaluationMetadata>>(
+	directory: string,
+	editionDate: string,
+	kind: "thes-eval" | "arch-eval",
+	schema: z.ZodType<T>,
+): { path: string; record: T } | null {
+	const editionId = `edition_${editionDate}`;
+	const path = findLatestFile(
+		directory,
+		`${editionId}_${kind}_`,
+		"evaluatedAt",
+	);
+	if (!path) return null;
+	const raw = readJson(path);
+	if (!raw || !hasMatchingPersistedRecordHash(raw)) return null;
+	const parsed = schema.safeParse(raw);
+	if (
+		!parsed.success ||
+		parsed.data.editionDate !== editionDate ||
+		parsed.data.editionId !== editionId ||
+		!path.endsWith(`/${editionId}_${parsed.data.evaluationId}.json`)
+	)
+		return null;
+	return { path, record: parsed.data };
 }
 
 /** Verify a persisted artifact carries a well-formed content hash. */
@@ -105,19 +195,31 @@ export function loadKnowledgeContinuityEvidence(
 	let evaluation: BookDeltaEvaluationResult | null = null;
 	let continuity: BookDeltaKnowledgeContinuityResult | null = null;
 	let artifact: BookDeltaArtifact | null = null;
+	const editionId = `edition_${editionDate}`;
 
 	if (evaluationRaw) {
 		const parsed = BookDeltaEvaluationResultSchema.safeParse(evaluationRaw);
-		if (parsed.success) evaluation = parsed.data;
+		if (
+			parsed.success &&
+			parsed.data.editionId === editionId &&
+			parsed.data.editionDate === editionDate
+		)
+			evaluation = parsed.data;
 	}
 	if (continuityRaw) {
 		const parsed =
 			BookDeltaKnowledgeContinuityResultSchema.safeParse(continuityRaw);
-		if (parsed.success) continuity = parsed.data;
+		if (
+			parsed.success &&
+			parsed.data.editionId === editionId &&
+			parsed.data.editionDate === editionDate
+		)
+			continuity = parsed.data;
 	}
 	if (artifactRaw) {
 		const parsed = BookDeltaArtifactSchema.safeParse(artifactRaw);
-		if (parsed.success) artifact = parsed.data;
+		if (parsed.success && parsed.data.editionDate === editionDate)
+			artifact = parsed.data;
 	}
 
 	if (evaluation !== null) {
@@ -149,14 +251,13 @@ export function loadKnowledgeContinuityEvidence(
 	const researchAuditPath = getResearchAuditPath(editionDate);
 	if (existsSync(researchAuditPath)) {
 		const audit = readFileSync(researchAuditPath, "utf8");
-		if (
-			audit.includes(
-				"## Kennisregister Wijzigingen & Book Delta Voorstellen",
-			)
-		) {
-			bookDeltaResultsRecorded =
-				audit.includes("Book Delta evaluatie:** UITGEVOERD") ||
-				(audit.includes("**Uitslag:** NONE") && bookDeltaExecuted);
+		if (evaluation?.editionDate === editionDate && bookDeltaExecuted) {
+			const section = renderBookDeltaAuditSection(editionDate, evaluation)
+				.join("\n")
+				.trimEnd();
+			bookDeltaResultsRecorded = audit
+				.replace(/\r\n/g, "\n")
+				.includes(section);
 		}
 		evidenceReferences.push(researchAuditPath);
 	}
@@ -199,17 +300,20 @@ export function loadKnowledgeContinuityEvidence(
 	const thesaurusArtifactPath = findLatestFile(
 		join(dataRoot, "thesaurus", "artifacts"),
 		"thesart_",
+		"generatedAt",
 	);
-	const thesaurusEvaluationPath = findLatestFile(
+	const thesaurusEvaluation = readEditionEvaluation(
 		join(dataRoot, "thesaurus", "evaluations"),
-		`${editionDate}`,
+		editionDate,
+		"thes-eval",
+		thesaurusEvaluationSchema,
 	);
 
 	const thesaurusRaw = thesaurusArtifactPath
 		? readJson(thesaurusArtifactPath)
 		: null;
 	const thesaurusRead = thesaurusRaw !== null;
-	const thesaurusEvaluated = thesaurusEvaluationPath !== null;
+	const thesaurusEvaluated = thesaurusEvaluation !== null;
 	const thesaurusPersistenceVerified =
 		thesaurusRaw !== null && hasVerifiableHash(thesaurusRaw);
 	const thesaurusUpdatesHandled = thesaurusEvaluated;
@@ -228,8 +332,7 @@ export function loadKnowledgeContinuityEvidence(
 			"Thesaurus persistence hash could not be verified.",
 		);
 	if (thesaurusArtifactPath) evidenceReferences.push(thesaurusArtifactPath);
-	if (thesaurusEvaluationPath)
-		evidenceReferences.push(thesaurusEvaluationPath);
+	if (thesaurusEvaluation) evidenceReferences.push(thesaurusEvaluation.path);
 
 	// --- Architecture principles ---------------------------------------------
 	const principlesRegisterPath = join(
@@ -237,17 +340,30 @@ export function loadKnowledgeContinuityEvidence(
 		"architecture-principles",
 		"architecture-principles.json",
 	);
-	const principlesEvaluationPath = findLatestFile(
+	const principlesEvaluation = readEditionEvaluation(
 		join(dataRoot, "architecture-principles", "evaluations"),
-		`${editionDate}`,
+		editionDate,
+		"arch-eval",
+		principlesEvaluationSchema,
 	);
+	const principlesResult =
+		principlesEvaluation?.record.knowledgeContinuityResult;
 
 	const principlesRaw = existsSync(principlesRegisterPath)
 		? readJson(principlesRegisterPath)
 		: null;
 	const principlesRead = principlesRaw !== null;
-	const principlesClassificationCorrect = principlesEvaluationPath !== null;
-	const principlesEvidenceValidated = principlesEvaluationPath !== null;
+	const principlesClassificationCorrect =
+		principlesEvaluation?.record.delta.editionDate === editionDate &&
+		principlesResult?.gateStatus === "PASS";
+	const principlesEvidenceValidated =
+		principlesClassificationCorrect &&
+		principlesResult.proposedDeltas.every(
+			(delta) =>
+				delta.evidenceVerified &&
+				delta.relationshipsValidated &&
+				delta.lifecycleTransitionValid,
+		);
 	const principlesPersistenceVerified =
 		principlesRaw !== null && hasVerifiableHash(principlesRaw);
 
@@ -267,8 +383,8 @@ export function loadKnowledgeContinuityEvidence(
 	}
 	if (principlesRegisterPath && existsSync(principlesRegisterPath))
 		evidenceReferences.push(principlesRegisterPath);
-	if (principlesEvaluationPath)
-		evidenceReferences.push(principlesEvaluationPath);
+	if (principlesEvaluation)
+		evidenceReferences.push(principlesEvaluation.path);
 
 	// If no Book Delta evidence exists at all, leave the gate UNVERIFIED rather
 	// than asserting a FAIL built mostly on unrelated upstream gaps.

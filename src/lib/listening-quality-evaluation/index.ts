@@ -10,8 +10,11 @@ export * from "./audio-evaluator.js";
 
 import { evaluateListeningQuality } from "./evaluator.js";
 import { loadSharedEvaluationInputs } from "../evaluation-inputs.js";
+import {
+	loadListeningNarrative,
+	loadListeningPublicationMetadata,
+} from "./inputs.js";
 import { readFileSync } from "fs";
-import { randomBytes } from "crypto";
 
 /**
  * Coerce LLM output to match strict Zod schemas.
@@ -150,61 +153,11 @@ export async function evaluateListeningQualityWrapper(
 ): Promise<any> {
 	const editionDate = input.editionDate;
 	const editionId = `edition_${editionDate}`;
-
-	// Load listening narrative markdown from artifact path
-	const listeningNarrativeArtifact =
-		input["listening-nl-md"] || input.listeningNlMd;
-	let listeningNarrativeMarkdown = "";
-	let listeningNarrativeArtifactId = "";
-	let listeningNarrativeTraceability: any = {
-		segments: [],
-		claimCoverage: [],
-		sourceCoverage: [],
-		storyCoverage: [],
-	};
-
-	if (listeningNarrativeArtifact) {
-		if (listeningNarrativeArtifact.path) {
-			listeningNarrativeMarkdown = readFileSync(
-				listeningNarrativeArtifact.path,
-				"utf-8",
-			);
-			listeningNarrativeArtifactId =
-				listeningNarrativeArtifact.artifactId || "";
-		} else if (typeof listeningNarrativeArtifact === "string") {
-			listeningNarrativeMarkdown = readFileSync(
-				listeningNarrativeArtifact,
-				"utf-8",
-			);
-		} else {
-			listeningNarrativeMarkdown =
-				listeningNarrativeArtifact.markdown ||
-				listeningNarrativeArtifact.content ||
-				"";
-			listeningNarrativeArtifactId =
-				listeningNarrativeArtifact.artifactId || "";
-		}
-	}
-
-	// Load traceability and artifactId from metadata file
-	if (listeningNarrativeArtifact?.path) {
-		try {
-			const metaPath = listeningNarrativeArtifact.path + ".meta.json";
-			const meta = JSON.parse(readFileSync(metaPath, "utf-8"));
-			listeningNarrativeTraceability =
-				meta.traceability || listeningNarrativeTraceability;
-			listeningNarrativeArtifactId =
-				meta.artifactId || listeningNarrativeArtifactId;
-		} catch {}
-	}
-
-	// Ensure artifactId matches required pattern
-	if (
-		!listeningNarrativeArtifactId ||
-		!/^pubart_[a-z0-9]{16}$/.test(listeningNarrativeArtifactId)
-	) {
-		listeningNarrativeArtifactId = `pubart_${randomBytes(8).toString("hex")}`;
-	}
+	const {
+		markdown: listeningNarrativeMarkdown,
+		artifactId: listeningNarrativeArtifactId,
+		traceability: listeningNarrativeTraceability,
+	} = loadListeningNarrative(input);
 
 	const {
 		factDossier,
@@ -213,36 +166,10 @@ export async function evaluateListeningQualityWrapper(
 		buildArticleIdentities,
 	} = loadSharedEvaluationInputs(input, editionDate);
 
-	// Load publication metadata
-	const publicationMetadataArtifact =
-		input["listening-nl-md"] || input.listeningNlMd;
-	let publicationMetadata: any = {
-		artifactId: listeningNarrativeArtifactId,
-		editionId,
-		editionDate,
-		contentType: "listening-narrative",
-		language: "nl",
-		canonicalFilename: "",
-		title: "",
-		description: "",
-		lifecycleStatus: "DRAFT",
-		validationStatus: "pending",
-	};
-	if (publicationMetadataArtifact?.path) {
-		try {
-			const metaPath = publicationMetadataArtifact.path + ".meta.json";
-			publicationMetadata = JSON.parse(readFileSync(metaPath, "utf-8"));
-		} catch {}
-	}
-
-	// Ensure publicationMetadata has required artifactId
-	if (
-		!publicationMetadata.artifactId ||
-		!/^pubart_[a-z0-9]{16}$/.test(publicationMetadata.artifactId)
-	) {
-		publicationMetadata.artifactId = listeningNarrativeArtifactId;
-	}
-
+	const publicationMetadata = loadListeningPublicationMetadata(
+		input,
+		listeningNarrativeArtifactId,
+	);
 	const articleIdentities = buildArticleIdentities();
 
 	// Call the actual evaluation function
@@ -273,61 +200,11 @@ export async function evaluateListeningQualityWrapper(
 export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
 	const editionDate = input.editionDate;
 	const editionId = `edition_${editionDate}`;
-
-	// Load listening narrative markdown from artifact path
-	const listeningNarrativeArtifact =
-		input["listening-nl-md"] || input.listeningNlMd;
-	let listeningNarrativeMarkdown = "";
-	let listeningNarrativeArtifactId = "";
-	let listeningNarrativeTraceability: any = {
-		segments: [],
-		claimCoverage: [],
-		sourceCoverage: [],
-		storyCoverage: [],
-	};
-
-	if (listeningNarrativeArtifact) {
-		if (listeningNarrativeArtifact.path) {
-			listeningNarrativeMarkdown = readFileSync(
-				listeningNarrativeArtifact.path,
-				"utf-8",
-			);
-			listeningNarrativeArtifactId =
-				listeningNarrativeArtifact.artifactId || "";
-		} else if (typeof listeningNarrativeArtifact === "string") {
-			listeningNarrativeMarkdown = readFileSync(
-				listeningNarrativeArtifact,
-				"utf-8",
-			);
-		} else {
-			listeningNarrativeMarkdown =
-				listeningNarrativeArtifact.markdown ||
-				listeningNarrativeArtifact.content ||
-				"";
-			listeningNarrativeArtifactId =
-				listeningNarrativeArtifact.artifactId || "";
-		}
-	}
-
-	// Load traceability and artifactId from metadata file
-	if (listeningNarrativeArtifact?.path) {
-		try {
-			const metaPath = listeningNarrativeArtifact.path + ".meta.json";
-			const meta = JSON.parse(readFileSync(metaPath, "utf-8"));
-			listeningNarrativeTraceability =
-				meta.traceability || listeningNarrativeTraceability;
-			listeningNarrativeArtifactId =
-				meta.artifactId || listeningNarrativeArtifactId;
-		} catch {}
-	}
-
-	// Ensure artifactId matches required pattern
-	if (
-		!listeningNarrativeArtifactId ||
-		!/^pubart_[a-z0-9]{16}$/.test(listeningNarrativeArtifactId)
-	) {
-		listeningNarrativeArtifactId = `pubart_${randomBytes(8).toString("hex")}`;
-	}
+	const {
+		markdown: listeningNarrativeMarkdown,
+		artifactId: listeningNarrativeArtifactId,
+		traceability: listeningNarrativeTraceability,
+	} = loadListeningNarrative(input);
 
 	const {
 		factDossier,
@@ -336,36 +213,10 @@ export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
 		buildArticleIdentities,
 	} = loadSharedEvaluationInputs(input, editionDate);
 
-	// Load publication metadata
-	const publicationMetadataArtifact =
-		input["listening-nl-md"] || input.listeningNlMd;
-	let publicationMetadata: any = {
-		artifactId: listeningNarrativeArtifactId,
-		editionId,
-		editionDate,
-		contentType: "listening-narrative",
-		language: "nl",
-		canonicalFilename: "",
-		title: "",
-		description: "",
-		lifecycleStatus: "DRAFT",
-		validationStatus: "pending",
-	};
-	if (publicationMetadataArtifact?.path) {
-		try {
-			const metaPath = publicationMetadataArtifact.path + ".meta.json";
-			publicationMetadata = JSON.parse(readFileSync(metaPath, "utf-8"));
-		} catch {}
-	}
-
-	// Ensure publicationMetadata has required artifactId
-	if (
-		!publicationMetadata.artifactId ||
-		!/^pubart_[a-z0-9]{16}$/.test(publicationMetadata.artifactId)
-	) {
-		publicationMetadata.artifactId = listeningNarrativeArtifactId;
-	}
-
+	const publicationMetadata = loadListeningPublicationMetadata(
+		input,
+		listeningNarrativeArtifactId,
+	);
 	const articleIdentities = buildArticleIdentities();
 
 	// Load Q1-Q10 evaluation report if available

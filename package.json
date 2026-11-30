@@ -71,7 +71,7 @@
     "eslint-plugin-astro": "^3.2.1",
     "gitleaks": "^1.0.0",
     "jsonlint": "^1.6.3",
-    "lefthook": "^2.2.2",
+    "lefthook": "^2.2.4",
     "markdownlint-cli": "^0.50.0",
     "prettier": "^3.10.1",
     "prettier-plugin-astro": "^1.1.2",

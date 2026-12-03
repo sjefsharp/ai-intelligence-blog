@@ -847,6 +847,11 @@ const C01_TEMPORAL_ELIGIBILITY: StageDefinitionInput = {
 	phase: "PHASE_C_EVIDENCE_PREP",
 	dependencies: [
 		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
+		{
+			stageId: stageId("b04_mandatory_coding_agent_monitoring"),
+			required: true,
+		},
+		{ stageId: stageId("b06_validate_discovery_coverage"), required: true },
 		{ stageId: stageId("a01_resolve_edition"), required: true },
 	],
 	inputContract: {

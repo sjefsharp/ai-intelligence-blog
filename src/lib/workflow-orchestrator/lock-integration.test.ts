@@ -204,6 +204,24 @@ describe("Registry loading in EXECUTE mode", () => {
 	);
 });
 
+it("requires both discovery coverage gates before classifying candidates", () => {
+	const stage = getStageById("wfs_c01_temporal_eligibility");
+	if (!stage) throw new Error("Temporal eligibility stage is not registered");
+
+	expect(stage.dependencies).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				stageId: "wfs_b04_mandatory_coding_agent_monitoring",
+				required: true,
+			}),
+			expect.objectContaining({
+				stageId: "wfs_b06_validate_discovery_coverage",
+				required: true,
+			}),
+		]),
+	);
+});
+
 describe("Workflow checkpoint lock fencing", () => {
 	it("does not create checkpoint directories after lock takeover", async () => {
 		const manifestDir = join(root, "manifests");

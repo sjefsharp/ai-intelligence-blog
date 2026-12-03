@@ -305,7 +305,7 @@ const A02_LOAD_REGISTRIES: StageDefinitionInput = {
 	recoverable: false,
 	validationResponsibility: "SELF",
 	postValidationHooks: [],
-	modulePath: "../editorial-window.ts",
+	modulePath: "./phases/phase-a.ts",
 	entryPoint: "loadRegistries",
 	version: "1.0.0",
 	tags: ["validation", "schema-check"],

@@ -232,41 +232,6 @@ export function formatWindow(window: EditorialWindow): string {
 }
 
 /**
- * Load and validate source registry and research taxonomy.
- * Entry point for workflow stage A02_LOAD_REGISTRIES.
- */
-export async function loadRegistries(input: {
-	editionDate: string;
-	editionContext?: any;
-	cliOptions?: any;
-	llmClient?: any;
-}): Promise<{
-	"validated-source-registry": Map<string, any>;
-	"validated-research-taxonomy": any;
-}> {
-	const { readFileSync } = await import("fs");
-	const { join } = await import("path");
-
-	// Load source registry
-	const sourcesPath = join(process.cwd(), "data", "sources.yml");
-	const sourcesContent = readFileSync(sourcesPath, "utf-8");
-	const { parseAllDocuments } = await import("yaml");
-	const sourceDocs = parseAllDocuments(sourcesContent);
-	const sourceRegistry = sourceDocs[0]?.toJSON() ?? {};
-
-	// Load research taxonomy
-	const taxonomyPath = join(process.cwd(), "data", "research-taxonomy.yml");
-	const taxonomyContent = readFileSync(taxonomyPath, "utf-8");
-	const taxonomyDocs = parseAllDocuments(taxonomyContent);
-	const researchTaxonomy = taxonomyDocs[0]?.toJSON() ?? {};
-
-	return {
-		"validated-source-registry": new Map(Object.entries(sourceRegistry)),
-		"validated-research-taxonomy": researchTaxonomy,
-	};
-}
-
-/**
  * Validate persistent knowledge registers (thesaurus, architecture principles, book delta).
  * Entry point for workflow stage A03_VALIDATE_KNOWLEDGE_REGISTERS.
  */

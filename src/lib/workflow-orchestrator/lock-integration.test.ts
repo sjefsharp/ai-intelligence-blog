@@ -116,6 +116,63 @@ it("produces the edition context in EXECUTE mode", async () => {
 	);
 });
 
+describe("Registry loading in EXECUTE mode", () => {
+	beforeEach(async () => {
+		await mkdir(join(root, "data"));
+		for (const name of ["sources.yml", "research-taxonomy.yml"]) {
+			await writeFile(
+				join(root, "data", name),
+				await readFile(join(originalCwd, "data", name)),
+			);
+		}
+		engine = new WorkflowOrchestrator(
+			CliOptionsSchema.parse({
+				mode: "EXECUTE",
+				outputDir: join(root, "manifests"),
+			}),
+		);
+		await engine.acquireLock(editionContext());
+		await engine.createManifest(editionContext());
+		await engine.executeStage(getStageById("wfs_a01_resolve_edition")!);
+	});
+
+	it("emits both required registry artifacts", async () => {
+		const stage = getStageById("wfs_a02_load_registries")!;
+		const result = await engine.executeStage(stage);
+
+		expect(result.state).toBe("SUCCEEDED");
+		expect(result.outputArtifacts).toMatchObject([
+			{
+				artifactId: "validated-source-registry",
+				path: "memory://validated-source-registry",
+				required: true,
+			},
+			{
+				artifactId: "validated-research-taxonomy",
+				path: "memory://validated-research-taxonomy",
+				required: true,
+			},
+		]);
+	});
+
+	it.each([
+		[
+			"sources.yml",
+			"sources: [{ id: incomplete }]",
+			/Invalid source registry entry/,
+		],
+		["research-taxonomy.yml", "domains: []", /Invalid research taxonomy/],
+	])(
+		"rejects invalid %s before producing artifacts",
+		async (file, yaml, error) => {
+			await writeFile(join(root, "data", file), yaml);
+			await expect(
+				engine.executeStage(getStageById("wfs_a02_load_registries")!),
+			).rejects.toThrow(error);
+		},
+	);
+});
+
 describe("Workflow checkpoint lock fencing", () => {
 	it("does not create checkpoint directories after lock takeover", async () => {
 		const manifestDir = join(root, "manifests");

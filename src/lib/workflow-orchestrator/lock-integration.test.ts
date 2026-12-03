@@ -1430,6 +1430,26 @@ it("allows validation-only stages to consume virtual predecessor outputs", async
 	expect(result.inputHashes).toEqual({});
 });
 
+function discoveryDirectoryFixtureStage() {
+	const coverageStage = getStageById(
+		"wfs_b04_mandatory_coding_agent_monitoring",
+	);
+	if (!coverageStage) throw new Error("B04 is not registered");
+	return {
+		...coverageStage,
+		inputContract: {
+			...coverageStage.inputContract,
+			requiredArtifacts: [
+				{
+					artifactId: "discovery-ledger",
+					path: "data/discovery-ledger/",
+					required: true,
+				},
+			],
+		},
+	};
+}
+
 it("satisfies a validation-only directory input from predecessor outputs", async () => {
 	engine = new WorkflowOrchestrator(
 		CliOptionsSchema.parse({
@@ -1439,8 +1459,7 @@ it("satisfies a validation-only directory input from predecessor outputs", async
 	);
 	await mkdir(join(root, "manifests"), { recursive: true });
 	const manifest = await engine.createManifest(editionContext());
-	const stage = getStageById("wfs_b04_mandatory_coding_agent_monitoring");
-	if (!stage) throw new Error("B04 is not registered");
+	const stage = discoveryDirectoryFixtureStage();
 	for (const dependency of stage.dependencies) {
 		const record = manifest.stages.find(
 			(stageRecord) => stageRecord.stageId === dependency.stageId,
@@ -1947,8 +1966,7 @@ it("blocks dispatch when a required direct directory input is absent", async () 
 	await engine.acquireLock(editionContext());
 	await mkdir(join(root, "manifests"), { recursive: true });
 	const manifest = await engine.createManifest(editionContext());
-	const stage = getStageById("wfs_b04_mandatory_coding_agent_monitoring");
-	if (!stage) throw new Error("B04 is not registered");
+	const stage = discoveryDirectoryFixtureStage();
 	for (const dependency of stage.dependencies) {
 		const record = manifest.stages.find(
 			(entry) => entry.stageId === dependency.stageId,
@@ -1994,8 +2012,7 @@ it("binds and hashes a present required directory input", async () => {
 	await mkdir("data/discovery-ledger", { recursive: true });
 	await writeFile("data/discovery-ledger/ring1.json", "{}\n");
 	const manifest = await engine.createManifest(editionContext());
-	const stage = getStageById("wfs_b04_mandatory_coding_agent_monitoring");
-	if (!stage) throw new Error("B04 is not registered");
+	const stage = discoveryDirectoryFixtureStage();
 	for (const dependency of stage.dependencies) {
 		const record = manifest.stages.find(
 			(entry) => entry.stageId === dependency.stageId,

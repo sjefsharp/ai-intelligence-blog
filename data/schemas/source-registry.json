@@ -76,6 +76,11 @@
       "enum": ["active", "stale", "deprecated", "blocked"],
       "description": "Current operational status"
     },
+    "criticality": {
+      "type": "string",
+      "enum": ["mandatory", "high", "standard", "supplementary"],
+      "description": "Monitoring coverage criticality"
+    },
     "trustWeight": {
       "type": "number",
       "minimum": 0,

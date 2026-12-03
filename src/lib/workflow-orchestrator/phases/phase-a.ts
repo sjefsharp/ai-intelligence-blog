@@ -7,7 +7,14 @@ import { EditionContextSchema } from "../schema.js";
 
 // Match the formats used by the existing data validation CLI.
 const validator = new Ajv({ formats: { "date-time": true, uri: true } });
-const validateSource = validator.compile<{ id: string }>(sourceRegistrySchema);
+interface SourceRegistryEntry {
+	id: string;
+	status: string;
+	criticality?: string;
+}
+
+const validateSource =
+	validator.compile<SourceRegistryEntry>(sourceRegistrySchema);
 const sourceRegistryDocument = z.object({
 	sources: z.array(z.unknown()).nonempty(),
 });
@@ -31,9 +38,9 @@ async function readYaml(path: string): Promise<unknown> {
 	return values[0];
 }
 
-async function loadSourceRegistry(path: string) {
+export async function loadSourceRegistry(path: string) {
 	const { sources } = sourceRegistryDocument.parse(await readYaml(path));
-	const registry = new Map<string, { id: string }>();
+	const registry = new Map<string, SourceRegistryEntry>();
 	for (const [index, source] of sources.entries()) {
 		if (!validateSource(source)) {
 			throw new Error(

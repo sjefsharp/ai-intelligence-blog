@@ -686,9 +686,15 @@ const B04_MANDATORY_CODING_AGENT_MONITORING: StageDefinitionInput = {
 		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
 	],
 	inputContract: {
-		requiredArtifacts: [artifactRef("DISCOVERY_LEDGER")],
+		requiredArtifacts: [
+			artifactRef("SOURCE_REGISTRY"),
+			{
+				artifactId: "complete-discovery-ledger",
+				path: "data/discovery-ledger/{edition}_complete_*.json",
+			},
+		],
 		optionalArtifacts: [],
-		configurationRefs: ["mandatory-source-ids"],
+		configurationRefs: ["source-registry.criticality"],
 		environmentVars: [],
 	},
 	outputContract: {

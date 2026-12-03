@@ -247,8 +247,8 @@ const A01_RESOLVE_EDITION: StageDefinitionInput = {
 	recoverable: false,
 	validationResponsibility: "SELF",
 	postValidationHooks: [],
-	modulePath: "../editorial-window.ts",
-	entryPoint: "resolveEdition",
+	modulePath: "./phases/phase-a.ts",
+	entryPoint: "publishEditionContext",
 	version: "1.0.0",
 	tags: ["deterministic", "timezone-aware", "dst-handling"],
 };

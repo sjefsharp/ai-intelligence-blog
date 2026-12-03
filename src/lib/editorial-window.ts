@@ -232,56 +232,6 @@ export function formatWindow(window: EditorialWindow): string {
 }
 
 /**
- * Resolve edition identity and compute the editorial window.
- * Entry point for workflow stage A01_RESOLVE_EDITION.
- *
- * @param input - Stage input containing editionDate, editionContext, cliOptions, llmClient
- * @returns EditionContext with editionId, editionDate, timezone, reportingWindow, and scheduledExecutionTime
- */
-export function resolveEdition(input: {
-	editionDate: string;
-	editionContext?: any;
-	cliOptions?: any;
-	llmClient?: any;
-}): {
-	editionId: string;
-	editionDate: string;
-	timezone: string;
-	reportingWindow: {
-		start: string;
-		end: string;
-		startZoned: string;
-		endZoned: string;
-		durationHours: number;
-	};
-	windowResolvedAt: string;
-	scheduledExecutionTime: string;
-} {
-	const editionDate = input.editionDate;
-	const window = getEditorialWindow(editionDate);
-	const editionId = `edition_${editionDate}`;
-	const now = new Date().toISOString();
-
-	return {
-		editionId,
-		editionDate,
-		timezone: EDITORIAL_TIMEZONE,
-		reportingWindow: {
-			start: window.start,
-			end: window.end,
-			startZoned: window.startZoned.toString(),
-			endZoned: window.endZoned.toString(),
-			durationHours: window.durationHours,
-		},
-		windowResolvedAt: now,
-		scheduledExecutionTime: Temporal.PlainDate.from(editionDate)
-			.toPlainDateTime({ hour: 7, minute: 0 })
-			.toZonedDateTime(EDITORIAL_TIMEZONE)
-			.toString(),
-	};
-}
-
-/**
  * Load and validate source registry and research taxonomy.
  * Entry point for workflow stage A02_LOAD_REGISTRIES.
  */

@@ -92,6 +92,30 @@ afterEach(async () => {
 	}
 });
 
+it("produces the edition context in EXECUTE mode", async () => {
+	const stage = getStageById("wfs_a01_resolve_edition");
+	if (!stage) throw new Error("Missing edition identity stage");
+	engine = new WorkflowOrchestrator(
+		CliOptionsSchema.parse({
+			mode: "EXECUTE",
+			outputDir: join(root, "manifests"),
+		}),
+	);
+	await engine.acquireLock(editionContext());
+	await engine.createManifest(editionContext());
+
+	const result = await engine.executeStage(stage);
+
+	expect(result.state).toBe("SUCCEEDED");
+	expect(result.outputArtifacts).toContainEqual(
+		expect.objectContaining({
+			artifactId: "edition-context",
+			path: "memory://edition-context",
+			required: true,
+		}),
+	);
+});
+
 describe("Workflow checkpoint lock fencing", () => {
 	it("does not create checkpoint directories after lock takeover", async () => {
 		const manifestDir = join(root, "manifests");

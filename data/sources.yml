@@ -960,6 +960,8 @@ sources:
 
   # --- Visual Studio Code (Mandatory Monitoring) ---
   - id: vscode-releases
+    criticality: mandatory
+    ringAffinity: [1]
     tier: 2
     type: rss
     url: https://code.visualstudio.com/feed.xml
@@ -982,6 +984,8 @@ sources:
 
   # --- GitHub Copilot CLI (Mandatory Monitoring) ---
   - id: github-copilot-cli-releases
+    criticality: mandatory
+    ringAffinity: [1]
     tier: 2
     type: github
     repo: github/copilot-cli
@@ -1005,6 +1009,8 @@ sources:
 
   # --- GitHub Copilot in VS Code (Mandatory Monitoring) ---
   - id: github-copilot-vscode
+    criticality: mandatory
+    ringAffinity: [1]
     tier: 2
     type: rss
     url: https://github.blog/changelog/feed/
@@ -1026,6 +1032,8 @@ sources:
 
   # --- GitHub Copilot Coding Agent / Autonomous Agent (Mandatory Monitoring) ---
   - id: github-copilot-coding-agent
+    criticality: mandatory
+    ringAffinity: [1]
     tier: 2
     type: rss
     url: https://github.blog/changelog/feed/

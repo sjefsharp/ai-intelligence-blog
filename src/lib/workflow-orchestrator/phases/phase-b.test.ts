@@ -49,7 +49,10 @@ function observed(sourceId: string, status = "CHECKED_NONE") {
 	};
 }
 
-async function checkCoverage(sourceRecords: ReturnType<typeof observed>[]) {
+async function checkCoverage(
+	sourceRecords: ReturnType<typeof observed>[],
+	registryPath = sourceRegistry,
+) {
 	await writeFile(
 		ledger,
 		JSON.stringify({
@@ -62,12 +65,30 @@ async function checkCoverage(sourceRecords: ReturnType<typeof observed>[]) {
 	);
 	return verifyMandatoryCoverage({
 		editionDate,
-		"source-registry": sourceRegistry,
+		"source-registry": registryPath,
 		"complete-discovery-ledger": ledger,
 	});
 }
 
 describe("registry-backed mandatory discovery coverage", () => {
+	it("reads the existing mandatory monitoring declarations from the checked-in registry", async () => {
+		const mandatorySources = [
+			"vscode-releases",
+			"github-copilot-cli-releases",
+			"github-copilot-vscode",
+			"github-copilot-coding-agent",
+		];
+		const registryPath = join(__dirname, "../../../../data/sources.yml");
+		await expect(
+			checkCoverage(
+				mandatorySources.map((sourceId) => observed(sourceId)),
+				registryPath,
+			),
+		).resolves.toMatchObject({
+			verified: true,
+			mandatorySourceIds: mandatorySources,
+		});
+	});
 	it("blocks a mandatory source omitted from both the ledger plan and results", async () => {
 		await expect(checkCoverage([observed("primary")])).rejects.toThrow(
 			/Mandatory coverage verification failed: secondary/,

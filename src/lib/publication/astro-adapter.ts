@@ -12,6 +12,7 @@
 import { promises as fs } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withBase } from "../../i18n/index.js";
 import {
 	type PublicationMetadata,
 	type DailyIndex,
@@ -392,7 +393,7 @@ export function getEditionUrl(
 	editionDate: string,
 	locale: "en" | "nl",
 ): string {
-	return `/${locale}/edition/${editionDate}/`;
+	return withBase(`/${locale}/edition/${editionDate}/`);
 }
 
 /** Get the canonical URL for an edition. */

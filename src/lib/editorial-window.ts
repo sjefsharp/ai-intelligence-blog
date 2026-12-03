@@ -17,7 +17,6 @@ import {
 	editionLockPath,
 	readEditionLock,
 } from "./workflow-orchestrator/edition-lock.js";
-import { fencedWrite } from "./workflow-orchestrator/write-fence.js";
 
 /** IANA timezone identifier for Amsterdam (handles DST automatically) */
 export const EDITORIAL_TIMEZONE = "Europe/Amsterdam";
@@ -328,87 +327,6 @@ export async function validateKnowledgeRegisters(input: {
 				required: true,
 			},
 		],
-	};
-}
-
-/**
- * Initialize durable execution manifest.
- * Entry point for workflow stage A04_INIT_EXECUTION_MANIFEST.
- */
-export async function initExecutionManifest(input: {
-	editionDate: string;
-	editionContext?: any;
-	cliOptions?: any;
-	llmClient?: any;
-}): Promise<{
-	"execution-manifest": any;
-}> {
-	const { writeFileSync, mkdirSync } = await import("fs");
-	const { join } = await import("path");
-	const crypto = await import("crypto");
-
-	const editionDate = input.editionDate;
-	const editionId = `edition_${editionDate}`;
-	const manifestId = `wfr_${crypto.randomBytes(8).toString("hex")}`;
-
-	const manifest = {
-		manifestId,
-		schemaVersion: "1.0.0",
-		workflowGraphVersion: "1.0.0",
-		contractVersion: "1.0",
-		edition: input.editionContext || {
-			editionId,
-			editionDate,
-			timezone: "Europe/Amsterdam",
-		},
-		executionMode: input.cliOptions?.mode || "EXECUTE",
-		requestedAt: new Date().toISOString(),
-		initiatedBy: `workflow-orchestrator/${process.pid}`,
-		configurationRefs: [],
-		effectiveBudget: {
-			maxModelRequests: 1000,
-			maxTokens: 500000,
-			maxSourceRequests: 5000,
-			maxStageDurationMs: 1800000,
-			maxTotalDurationMs: 7200000,
-			maxConcurrentModelCalls: 1,
-			maxTemporaryStorageMb: 1024,
-			maxArtifactSizeMb: 100,
-			maxRetriesPerStage: 3,
-			inferenceBudget: {
-				maxRequests: 1000,
-				maxTokens: 500000,
-				maxCostUsd: 0,
-			},
-		},
-		stages: [],
-		stageOrder: [],
-		dependencyOutcomes: {},
-		retryAttempts: {},
-		fallbackEvents: [],
-		cacheHits: {},
-		checkpoints: [],
-		resumeHistory: [],
-		validationResults: [],
-		errors: [],
-		limitations: [],
-		overallOutcome: "INCOMPLETE",
-		nextStageReadiness: {},
-	};
-
-	// Persist manifest
-	const manifestDir = join(process.cwd(), "data", "execution-manifests");
-	const manifestPath = join(
-		manifestDir,
-		`${editionId}_${manifestId.slice(0, 8)}.json`,
-	);
-	await fencedWrite(() => {
-		mkdirSync(manifestDir, { recursive: true });
-		writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
-	});
-
-	return {
-		"execution-manifest": manifest,
 	};
 }
 

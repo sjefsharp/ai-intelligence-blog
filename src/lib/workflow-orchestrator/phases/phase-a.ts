@@ -74,6 +74,18 @@ export async function loadRegistries(input: {
 	};
 }
 
+export function referenceExecutionManifest() {
+	return {
+		outputArtifacts: [
+			{
+				artifactId: "execution-manifest",
+				path: "memory://execution-manifest",
+				required: true,
+			},
+		],
+	};
+}
+
 export function publishEditionContext(input: { editionContext: unknown }) {
 	const editionContext = EditionContextSchema.parse(input.editionContext);
 

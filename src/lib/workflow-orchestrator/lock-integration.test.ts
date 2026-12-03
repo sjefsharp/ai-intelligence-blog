@@ -136,6 +136,37 @@ describe("Registry loading in EXECUTE mode", () => {
 		await engine.executeStage(getStageById("wfs_a01_resolve_edition")!);
 	});
 
+	it("publishes the engine manifest reference without a second manifest", async () => {
+		const manifestDir = join(root, "manifests");
+		const initialFiles = await readdir(manifestDir);
+		expect(initialFiles).toHaveLength(1);
+		const manifestPath = join(manifestDir, initialFiles[0]);
+		const initial = JSON.parse(await readFile(manifestPath, "utf8"));
+		await engine.executeStage(getStageById("wfs_a02_load_registries")!);
+
+		const stageId = "wfs_a04_init_execution_manifest";
+		const result = await engine.executeStage(getStageById(stageId)!);
+
+		expect(result.state).toBe("SUCCEEDED");
+		expect(result.outputArtifacts).toMatchObject([
+			{
+				artifactId: "execution-manifest",
+				path: "memory://execution-manifest",
+				required: true,
+			},
+		]);
+		expect(result.outputHashes).not.toHaveProperty("execution-manifest");
+		expect(await readdir(manifestDir)).toEqual(initialFiles);
+		await expect(
+			readdir(join(root, "data", "execution-manifests")),
+		).rejects.toMatchObject({ code: "ENOENT" });
+		const saved = JSON.parse(await readFile(manifestPath, "utf8"));
+		expect(saved.manifestId).toBe(initial.manifestId);
+		expect(saved.stages).toContainEqual(
+			expect.objectContaining({ stageId, state: "SUCCEEDED" }),
+		);
+	});
+
 	it("emits both required registry artifacts", async () => {
 		const stage = getStageById("wfs_a02_load_registries")!;
 		const result = await engine.executeStage(stage);

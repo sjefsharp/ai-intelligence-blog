@@ -364,7 +364,7 @@ const A04_INIT_EXECUTION_MANIFEST: StageDefinitionInput = {
 	stageId: stageId("a04_init_execution_manifest"),
 	name: "Initialize Durable Execution Manifest",
 	description:
-		"Create the authoritative execution manifest with edition context, budget, graph version, and empty stage records",
+		"Expose the execution manifest already initialized by the workflow engine",
 	phase: "PHASE_A_EDITION_INIT",
 	dependencies: [
 		{ stageId: stageId("a01_resolve_edition"), required: true },
@@ -384,19 +384,19 @@ const A04_INIT_EXECUTION_MANIFEST: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "execution-manifest",
-				path: "data/execution-manifests/{edition}_*.json",
+				path: "memory://execution-manifest",
 				description:
-					"Initialized ExecutionManifest with PENDING stages",
+					"Reference to the current run manifest owned by the engine",
 				required: true,
 			},
 		],
-		sideEffects: ["WRITE_LOCAL"],
-		modifiesState: true,
+		sideEffects: ["READ_ONLY"],
+		modifiesState: false,
 		emitsEvents: ["MANIFEST_INITIALIZED"],
 	},
 	inputSchema: "CliOptions + EditionContext + WorkflowGraph",
 	outputSchema: "ExecutionManifest",
-	sideEffects: ["WRITE_LOCAL"],
+	sideEffects: ["READ_ONLY"],
 	retryPolicy: DEFAULT_RETRY,
 	executionBudget: { ...DEFAULT_BUDGET, timeoutMs: 10000 },
 	checkpointPolicy: { ...DEFAULT_CHECKPOINT, enabled: false },
@@ -405,8 +405,8 @@ const A04_INIT_EXECUTION_MANIFEST: StageDefinitionInput = {
 	recoverable: false,
 	validationResponsibility: "SELF",
 	postValidationHooks: [],
-	modulePath: "../editorial-window.ts",
-	entryPoint: "initExecutionManifest",
+	modulePath: "./phases/phase-a.ts",
+	entryPoint: "referenceExecutionManifest",
 	version: "1.0.0",
 	tags: ["persistence", "manifest"],
 };
@@ -3097,7 +3097,7 @@ const H03_AGGREGATE_EVIDENCE: StageDefinitionInput = {
 			},
 			{
 				artifactId: "execution-manifest",
-				path: "data/execution-manifests/{edition}_*.json",
+				path: "memory://execution-manifest",
 			},
 			{
 				artifactId: "repaired-fact-dossier",
@@ -3216,7 +3216,7 @@ const H04_PRODUCE_COMPLETION_REPORT: StageDefinitionInput = {
 		requiredArtifacts: [
 			{
 				artifactId: "execution-manifest",
-				path: "data/execution-manifests/{edition}_*.json",
+				path: "memory://execution-manifest",
 			},
 			{
 				artifactId: "evidence-package",

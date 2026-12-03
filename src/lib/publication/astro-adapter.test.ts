@@ -7,8 +7,42 @@
  * than hidden.
  */
 
-import { describe, expect, it } from "vitest";
-import { loadEditionContent, listPublicEditionDates } from "./astro-adapter.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	getEditionAlternateUrls,
+	getEditionUrl,
+	loadEditionContent,
+	listPublicEditionDates,
+} from "./astro-adapter.js";
+
+describe("edition routes", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	it.each(["/", "/ai-intelligence-blog/"])(
+		"links to an edition under base %s",
+		(base) => {
+			vi.stubEnv("BASE_URL", base);
+			expect(getEditionUrl("2026-11-17", "en")).toBe(
+				`${base}en/edition/2026-11-17/`,
+			);
+		},
+	);
+
+	it("includes the deployment base in both alternate language URLs", () => {
+		vi.stubEnv("BASE_URL", "/ai-intelligence-blog/");
+		const site = new URL("https://example.test/");
+		expect(getEditionAlternateUrls("2026-11-17", "/", site)).toEqual([
+			{
+				lang: "en",
+				url: "https://example.test/ai-intelligence-blog/en/edition/2026-11-17/",
+			},
+			{
+				lang: "nl",
+				url: "https://example.test/ai-intelligence-blog/nl/edition/2026-11-17/",
+			},
+		]);
+	});
+});
 
 describe("edition discovery", () => {
 	it("lists the validated 2026-11-17 edition", async () => {

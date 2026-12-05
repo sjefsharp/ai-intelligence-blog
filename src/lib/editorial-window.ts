@@ -17,7 +17,6 @@ import {
 	editionLockPath,
 	readEditionLock,
 } from "./workflow-orchestrator/edition-lock.js";
-import { fencedWrite } from "./workflow-orchestrator/write-fence.js";
 
 /** IANA timezone identifier for Amsterdam (handles DST automatically) */
 export const EDITORIAL_TIMEZONE = "Europe/Amsterdam";
@@ -232,91 +231,6 @@ export function formatWindow(window: EditorialWindow): string {
 }
 
 /**
- * Resolve edition identity and compute the editorial window.
- * Entry point for workflow stage A01_RESOLVE_EDITION.
- *
- * @param input - Stage input containing editionDate, editionContext, cliOptions, llmClient
- * @returns EditionContext with editionId, editionDate, timezone, reportingWindow, and scheduledExecutionTime
- */
-export function resolveEdition(input: {
-	editionDate: string;
-	editionContext?: any;
-	cliOptions?: any;
-	llmClient?: any;
-}): {
-	editionId: string;
-	editionDate: string;
-	timezone: string;
-	reportingWindow: {
-		start: string;
-		end: string;
-		startZoned: string;
-		endZoned: string;
-		durationHours: number;
-	};
-	windowResolvedAt: string;
-	scheduledExecutionTime: string;
-} {
-	const editionDate = input.editionDate;
-	const window = getEditorialWindow(editionDate);
-	const editionId = `edition_${editionDate}`;
-	const now = new Date().toISOString();
-
-	return {
-		editionId,
-		editionDate,
-		timezone: EDITORIAL_TIMEZONE,
-		reportingWindow: {
-			start: window.start,
-			end: window.end,
-			startZoned: window.startZoned.toString(),
-			endZoned: window.endZoned.toString(),
-			durationHours: window.durationHours,
-		},
-		windowResolvedAt: now,
-		scheduledExecutionTime: Temporal.PlainDate.from(editionDate)
-			.toPlainDateTime({ hour: 7, minute: 0 })
-			.toZonedDateTime(EDITORIAL_TIMEZONE)
-			.toString(),
-	};
-}
-
-/**
- * Load and validate source registry and research taxonomy.
- * Entry point for workflow stage A02_LOAD_REGISTRIES.
- */
-export async function loadRegistries(input: {
-	editionDate: string;
-	editionContext?: any;
-	cliOptions?: any;
-	llmClient?: any;
-}): Promise<{
-	"validated-source-registry": Map<string, any>;
-	"validated-research-taxonomy": any;
-}> {
-	const { readFileSync } = await import("fs");
-	const { join } = await import("path");
-
-	// Load source registry
-	const sourcesPath = join(process.cwd(), "data", "sources.yml");
-	const sourcesContent = readFileSync(sourcesPath, "utf-8");
-	const { parseAllDocuments } = await import("yaml");
-	const sourceDocs = parseAllDocuments(sourcesContent);
-	const sourceRegistry = sourceDocs[0]?.toJSON() ?? {};
-
-	// Load research taxonomy
-	const taxonomyPath = join(process.cwd(), "data", "research-taxonomy.yml");
-	const taxonomyContent = readFileSync(taxonomyPath, "utf-8");
-	const taxonomyDocs = parseAllDocuments(taxonomyContent);
-	const researchTaxonomy = taxonomyDocs[0]?.toJSON() ?? {};
-
-	return {
-		"validated-source-registry": new Map(Object.entries(sourceRegistry)),
-		"validated-research-taxonomy": researchTaxonomy,
-	};
-}
-
-/**
  * Validate persistent knowledge registers (thesaurus, architecture principles, book delta).
  * Entry point for workflow stage A03_VALIDATE_KNOWLEDGE_REGISTERS.
  */
@@ -413,87 +327,6 @@ export async function validateKnowledgeRegisters(input: {
 				required: true,
 			},
 		],
-	};
-}
-
-/**
- * Initialize durable execution manifest.
- * Entry point for workflow stage A04_INIT_EXECUTION_MANIFEST.
- */
-export async function initExecutionManifest(input: {
-	editionDate: string;
-	editionContext?: any;
-	cliOptions?: any;
-	llmClient?: any;
-}): Promise<{
-	"execution-manifest": any;
-}> {
-	const { writeFileSync, mkdirSync } = await import("fs");
-	const { join } = await import("path");
-	const crypto = await import("crypto");
-
-	const editionDate = input.editionDate;
-	const editionId = `edition_${editionDate}`;
-	const manifestId = `wfr_${crypto.randomBytes(8).toString("hex")}`;
-
-	const manifest = {
-		manifestId,
-		schemaVersion: "1.0.0",
-		workflowGraphVersion: "1.0.0",
-		contractVersion: "1.0",
-		edition: input.editionContext || {
-			editionId,
-			editionDate,
-			timezone: "Europe/Amsterdam",
-		},
-		executionMode: input.cliOptions?.mode || "EXECUTE",
-		requestedAt: new Date().toISOString(),
-		initiatedBy: `workflow-orchestrator/${process.pid}`,
-		configurationRefs: [],
-		effectiveBudget: {
-			maxModelRequests: 1000,
-			maxTokens: 500000,
-			maxSourceRequests: 5000,
-			maxStageDurationMs: 1800000,
-			maxTotalDurationMs: 7200000,
-			maxConcurrentModelCalls: 1,
-			maxTemporaryStorageMb: 1024,
-			maxArtifactSizeMb: 100,
-			maxRetriesPerStage: 3,
-			inferenceBudget: {
-				maxRequests: 1000,
-				maxTokens: 500000,
-				maxCostUsd: 0,
-			},
-		},
-		stages: [],
-		stageOrder: [],
-		dependencyOutcomes: {},
-		retryAttempts: {},
-		fallbackEvents: [],
-		cacheHits: {},
-		checkpoints: [],
-		resumeHistory: [],
-		validationResults: [],
-		errors: [],
-		limitations: [],
-		overallOutcome: "INCOMPLETE",
-		nextStageReadiness: {},
-	};
-
-	// Persist manifest
-	const manifestDir = join(process.cwd(), "data", "execution-manifests");
-	const manifestPath = join(
-		manifestDir,
-		`${editionId}_${manifestId.slice(0, 8)}.json`,
-	);
-	await fencedWrite(() => {
-		mkdirSync(manifestDir, { recursive: true });
-		writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
-	});
-
-	return {
-		"execution-manifest": manifest,
 	};
 }
 

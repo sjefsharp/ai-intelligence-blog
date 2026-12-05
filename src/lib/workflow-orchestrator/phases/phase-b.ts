@@ -5,23 +5,70 @@
  * have been checked in the current edition's discovery ledger.
  */
 
-import { verifyMandatoryCoverage } from "../../discovery-ledger/index.js";
+import { readFile } from "node:fs/promises";
+import { z } from "astro/zod";
+import { findUncheckedMandatorySources } from "../../discovery-ledger/verify.js";
+import { loadSourceRegistry } from "./phase-a.js";
 
-/**
- * Verify Mandatory Coverage (B04_MANDATORY_CODING_AGENT_MONITORING).
- * Entry point for workflow stage B04.
- * Checks that all mandatory coding agent and developer tool monitoring targets
- * have been checked in the current edition's discovery ledger.
- */
-export async function verifyMandatoryCoverageWrapper(input: any): Promise<any> {
-	const result = await verifyMandatoryCoverage(input);
+const coverageLedgerSchema = z.object({
+	executionContext: z.object({ editionDate: z.string() }),
+	sourceRecords: z.array(
+		z.object({
+			sourceId: z.string().min(1),
+			status: z.enum([
+				"CHECKED_FOUND",
+				"CHECKED_NONE",
+				"INACCESSIBLE",
+				"NOT_CHECKED",
+				"ERROR",
+			]),
+		}),
+	),
+});
+
+export async function verifyMandatoryCoverage(input: {
+	editionDate: string;
+	"source-registry": string;
+	"complete-discovery-ledger": string;
+}) {
+	const registry = await loadSourceRegistry(input["source-registry"]);
+	const expectedSourceIds = [...registry.values()]
+		.filter(
+			({ criticality, status }) =>
+				criticality === "mandatory" && status === "active",
+		)
+		.map(({ id }) => id);
+	if (expectedSourceIds.length === 0) {
+		throw new Error("No active mandatory sources in the source registry");
+	}
+
+	const ledger = coverageLedgerSchema.parse(
+		JSON.parse(await readFile(input["complete-discovery-ledger"], "utf8")),
+	);
+	if (ledger.executionContext.editionDate !== input.editionDate) {
+		throw new Error("Mandatory coverage ledger belongs to another edition");
+	}
+	const unchecked = findUncheckedMandatorySources({
+		expectedSourceIds,
+		observations: ledger.sourceRecords,
+	});
+	if (unchecked.length > 0) {
+		throw new Error(
+			`Mandatory coverage verification failed: ${unchecked.join(", ")}`,
+		);
+	}
 
 	return {
-		...result,
 		verified: true,
-		verifiedAt: new Date().toISOString(),
 		verifiedBy: "mandatory-coverage-verifier",
+		verifiedAt: new Date().toISOString(),
+		mandatorySourceIds: expectedSourceIds,
+		outputArtifacts: [
+			{
+				artifactId: "mandatory-coverage-report",
+				path: "memory://mandatory-coverage-report",
+				required: true,
+			},
+		],
 	};
 }
-
-export { verifyMandatoryCoverageWrapper as verifyMandatoryCoverage };

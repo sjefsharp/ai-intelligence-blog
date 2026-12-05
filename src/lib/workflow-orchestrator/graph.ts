@@ -247,8 +247,8 @@ const A01_RESOLVE_EDITION: StageDefinitionInput = {
 	recoverable: false,
 	validationResponsibility: "SELF",
 	postValidationHooks: [],
-	modulePath: "../editorial-window.ts",
-	entryPoint: "resolveEdition",
+	modulePath: "./phases/phase-a.ts",
+	entryPoint: "publishEditionContext",
 	version: "1.0.0",
 	tags: ["deterministic", "timezone-aware", "dst-handling"],
 };
@@ -305,7 +305,7 @@ const A02_LOAD_REGISTRIES: StageDefinitionInput = {
 	recoverable: false,
 	validationResponsibility: "SELF",
 	postValidationHooks: [],
-	modulePath: "../editorial-window.ts",
+	modulePath: "./phases/phase-a.ts",
 	entryPoint: "loadRegistries",
 	version: "1.0.0",
 	tags: ["validation", "schema-check"],
@@ -364,7 +364,7 @@ const A04_INIT_EXECUTION_MANIFEST: StageDefinitionInput = {
 	stageId: stageId("a04_init_execution_manifest"),
 	name: "Initialize Durable Execution Manifest",
 	description:
-		"Create the authoritative execution manifest with edition context, budget, graph version, and empty stage records",
+		"Expose the execution manifest already initialized by the workflow engine",
 	phase: "PHASE_A_EDITION_INIT",
 	dependencies: [
 		{ stageId: stageId("a01_resolve_edition"), required: true },
@@ -384,19 +384,19 @@ const A04_INIT_EXECUTION_MANIFEST: StageDefinitionInput = {
 		producedArtifacts: [
 			{
 				artifactId: "execution-manifest",
-				path: "data/execution-manifests/{edition}_*.json",
+				path: "memory://execution-manifest",
 				description:
-					"Initialized ExecutionManifest with PENDING stages",
+					"Reference to the current run manifest owned by the engine",
 				required: true,
 			},
 		],
-		sideEffects: ["WRITE_LOCAL"],
-		modifiesState: true,
+		sideEffects: ["READ_ONLY"],
+		modifiesState: false,
 		emitsEvents: ["MANIFEST_INITIALIZED"],
 	},
 	inputSchema: "CliOptions + EditionContext + WorkflowGraph",
 	outputSchema: "ExecutionManifest",
-	sideEffects: ["WRITE_LOCAL"],
+	sideEffects: ["READ_ONLY"],
 	retryPolicy: DEFAULT_RETRY,
 	executionBudget: { ...DEFAULT_BUDGET, timeoutMs: 10000 },
 	checkpointPolicy: { ...DEFAULT_CHECKPOINT, enabled: false },
@@ -405,8 +405,8 @@ const A04_INIT_EXECUTION_MANIFEST: StageDefinitionInput = {
 	recoverable: false,
 	validationResponsibility: "SELF",
 	postValidationHooks: [],
-	modulePath: "../editorial-window.ts",
-	entryPoint: "initExecutionManifest",
+	modulePath: "./phases/phase-a.ts",
+	entryPoint: "referenceExecutionManifest",
 	version: "1.0.0",
 	tags: ["persistence", "manifest"],
 };
@@ -686,9 +686,15 @@ const B04_MANDATORY_CODING_AGENT_MONITORING: StageDefinitionInput = {
 		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
 	],
 	inputContract: {
-		requiredArtifacts: [artifactRef("DISCOVERY_LEDGER")],
+		requiredArtifacts: [
+			artifactRef("SOURCE_REGISTRY"),
+			{
+				artifactId: "complete-discovery-ledger",
+				path: "data/discovery-ledger/{edition}_complete_*.json",
+			},
+		],
 		optionalArtifacts: [],
-		configurationRefs: ["mandatory-source-ids"],
+		configurationRefs: ["source-registry.criticality"],
 		environmentVars: [],
 	},
 	outputContract: {
@@ -847,6 +853,11 @@ const C01_TEMPORAL_ELIGIBILITY: StageDefinitionInput = {
 	phase: "PHASE_C_EVIDENCE_PREP",
 	dependencies: [
 		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
+		{
+			stageId: stageId("b04_mandatory_coding_agent_monitoring"),
+			required: true,
+		},
+		{ stageId: stageId("b06_validate_discovery_coverage"), required: true },
 		{ stageId: stageId("a01_resolve_edition"), required: true },
 	],
 	inputContract: {
@@ -3097,7 +3108,7 @@ const H03_AGGREGATE_EVIDENCE: StageDefinitionInput = {
 			},
 			{
 				artifactId: "execution-manifest",
-				path: "data/execution-manifests/{edition}_*.json",
+				path: "memory://execution-manifest",
 			},
 			{
 				artifactId: "repaired-fact-dossier",
@@ -3216,7 +3227,7 @@ const H04_PRODUCE_COMPLETION_REPORT: StageDefinitionInput = {
 		requiredArtifacts: [
 			{
 				artifactId: "execution-manifest",
-				path: "data/execution-manifests/{edition}_*.json",
+				path: "memory://execution-manifest",
 			},
 			{
 				artifactId: "evidence-package",

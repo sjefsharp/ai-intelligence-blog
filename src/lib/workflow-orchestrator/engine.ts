@@ -502,16 +502,20 @@ export class WorkflowOrchestrator {
 		return this.manifest;
 	}
 
+	private executionManifestPath(manifest: ExecutionManifest): string {
+		return path.join(
+			this.manifestDir,
+			`${manifest.edition.editionId}_${manifest.manifestId.slice(0, 8)}.json`,
+		);
+	}
+
 	async persistManifest(): Promise<void> {
 		if (!this.manifest) throw new Error("No manifest to persist");
 
 		this.manifest.contentHash = generateContentHash(this.manifest);
 		if (this.cliOptions.noPersist) return;
 
-		const manifestPath = path.join(
-			this.manifestDir,
-			`${this.manifest.edition.editionId}_${this.manifest.manifestId.slice(0, 8)}.json`,
-		);
+		const manifestPath = this.executionManifestPath(this.manifest);
 
 		await this.persistUnderEditionFence(async () => {
 			await fs.mkdir(this.manifestDir, { recursive: true });
@@ -1103,6 +1107,23 @@ export class WorkflowOrchestrator {
 
 		// Add artifact paths
 		for (const artifact of stageRecord.inputArtifacts) {
+			// The engine updates this file after every stage; it is not an immutable artifact.
+			if (
+				(this.cliOptions.mode === "EXECUTE" ||
+					this.cliOptions.mode === "RESUME") &&
+				artifact.artifactId === "execution-manifest" &&
+				artifact.path === "memory://execution-manifest"
+			) {
+				if (!this.manifest || this.cliOptions.noPersist) {
+					throw new Error(
+						"This stage requires the persisted execution manifest",
+					);
+				}
+				input[artifact.artifactId] = this.executionManifestPath(
+					this.manifest,
+				);
+				continue;
+			}
 			input[artifact.artifactId] = artifact.path;
 		}
 

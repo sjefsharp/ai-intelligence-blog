@@ -92,6 +92,136 @@ afterEach(async () => {
 	}
 });
 
+it("produces the edition context in EXECUTE mode", async () => {
+	const stage = getStageById("wfs_a01_resolve_edition");
+	if (!stage) throw new Error("Missing edition identity stage");
+	engine = new WorkflowOrchestrator(
+		CliOptionsSchema.parse({
+			mode: "EXECUTE",
+			outputDir: join(root, "manifests"),
+		}),
+	);
+	await engine.acquireLock(editionContext());
+	await engine.createManifest(editionContext());
+
+	const result = await engine.executeStage(stage);
+
+	expect(result.state).toBe("SUCCEEDED");
+	expect(result.outputArtifacts).toContainEqual(
+		expect.objectContaining({
+			artifactId: "edition-context",
+			path: "memory://edition-context",
+			required: true,
+		}),
+	);
+});
+
+describe("Registry loading in EXECUTE mode", () => {
+	beforeEach(async () => {
+		await mkdir(join(root, "data"));
+		for (const name of ["sources.yml", "research-taxonomy.yml"]) {
+			await writeFile(
+				join(root, "data", name),
+				await readFile(join(originalCwd, "data", name)),
+			);
+		}
+		engine = new WorkflowOrchestrator(
+			CliOptionsSchema.parse({
+				mode: "EXECUTE",
+				outputDir: join(root, "manifests"),
+			}),
+		);
+		await engine.acquireLock(editionContext());
+		await engine.createManifest(editionContext());
+		await engine.executeStage(getStageById("wfs_a01_resolve_edition")!);
+	});
+
+	it("publishes the engine manifest reference without a second manifest", async () => {
+		const manifestDir = join(root, "manifests");
+		const initialFiles = await readdir(manifestDir);
+		expect(initialFiles).toHaveLength(1);
+		const manifestPath = join(manifestDir, initialFiles[0]);
+		const initial = JSON.parse(await readFile(manifestPath, "utf8"));
+		await engine.executeStage(getStageById("wfs_a02_load_registries")!);
+
+		const stageId = "wfs_a04_init_execution_manifest";
+		const result = await engine.executeStage(getStageById(stageId)!);
+
+		expect(result.state).toBe("SUCCEEDED");
+		expect(result.outputArtifacts).toMatchObject([
+			{
+				artifactId: "execution-manifest",
+				path: "memory://execution-manifest",
+				required: true,
+			},
+		]);
+		expect(result.outputHashes).not.toHaveProperty("execution-manifest");
+		expect(await readdir(manifestDir)).toEqual(initialFiles);
+		await expect(
+			readdir(join(root, "data", "execution-manifests")),
+		).rejects.toMatchObject({ code: "ENOENT" });
+		const saved = JSON.parse(await readFile(manifestPath, "utf8"));
+		expect(saved.manifestId).toBe(initial.manifestId);
+		expect(saved.stages).toContainEqual(
+			expect.objectContaining({ stageId, state: "SUCCEEDED" }),
+		);
+	});
+
+	it("emits both required registry artifacts", async () => {
+		const stage = getStageById("wfs_a02_load_registries")!;
+		const result = await engine.executeStage(stage);
+
+		expect(result.state).toBe("SUCCEEDED");
+		expect(result.outputArtifacts).toMatchObject([
+			{
+				artifactId: "validated-source-registry",
+				path: "memory://validated-source-registry",
+				required: true,
+			},
+			{
+				artifactId: "validated-research-taxonomy",
+				path: "memory://validated-research-taxonomy",
+				required: true,
+			},
+		]);
+	});
+
+	it.each([
+		[
+			"sources.yml",
+			"sources: [{ id: incomplete }]",
+			/Invalid source registry entry/,
+		],
+		["research-taxonomy.yml", "domains: []", /Invalid research taxonomy/],
+	])(
+		"rejects invalid %s before producing artifacts",
+		async (file, yaml, error) => {
+			await writeFile(join(root, "data", file), yaml);
+			await expect(
+				engine.executeStage(getStageById("wfs_a02_load_registries")!),
+			).rejects.toThrow(error);
+		},
+	);
+});
+
+it("requires both discovery coverage gates before classifying candidates", () => {
+	const stage = getStageById("wfs_c01_temporal_eligibility");
+	if (!stage) throw new Error("Temporal eligibility stage is not registered");
+
+	expect(stage.dependencies).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				stageId: "wfs_b04_mandatory_coding_agent_monitoring",
+				required: true,
+			}),
+			expect.objectContaining({
+				stageId: "wfs_b06_validate_discovery_coverage",
+				required: true,
+			}),
+		]),
+	);
+});
+
 describe("Workflow checkpoint lock fencing", () => {
 	it("does not create checkpoint directories after lock takeover", async () => {
 		const manifestDir = join(root, "manifests");
@@ -1300,6 +1430,26 @@ it("allows validation-only stages to consume virtual predecessor outputs", async
 	expect(result.inputHashes).toEqual({});
 });
 
+function discoveryDirectoryFixtureStage() {
+	const coverageStage = getStageById(
+		"wfs_b04_mandatory_coding_agent_monitoring",
+	);
+	if (!coverageStage) throw new Error("B04 is not registered");
+	return {
+		...coverageStage,
+		inputContract: {
+			...coverageStage.inputContract,
+			requiredArtifacts: [
+				{
+					artifactId: "discovery-ledger",
+					path: "data/discovery-ledger/",
+					required: true,
+				},
+			],
+		},
+	};
+}
+
 it("satisfies a validation-only directory input from predecessor outputs", async () => {
 	engine = new WorkflowOrchestrator(
 		CliOptionsSchema.parse({
@@ -1309,8 +1459,7 @@ it("satisfies a validation-only directory input from predecessor outputs", async
 	);
 	await mkdir(join(root, "manifests"), { recursive: true });
 	const manifest = await engine.createManifest(editionContext());
-	const stage = getStageById("wfs_b04_mandatory_coding_agent_monitoring");
-	if (!stage) throw new Error("B04 is not registered");
+	const stage = discoveryDirectoryFixtureStage();
 	for (const dependency of stage.dependencies) {
 		const record = manifest.stages.find(
 			(stageRecord) => stageRecord.stageId === dependency.stageId,
@@ -1817,8 +1966,7 @@ it("blocks dispatch when a required direct directory input is absent", async () 
 	await engine.acquireLock(editionContext());
 	await mkdir(join(root, "manifests"), { recursive: true });
 	const manifest = await engine.createManifest(editionContext());
-	const stage = getStageById("wfs_b04_mandatory_coding_agent_monitoring");
-	if (!stage) throw new Error("B04 is not registered");
+	const stage = discoveryDirectoryFixtureStage();
 	for (const dependency of stage.dependencies) {
 		const record = manifest.stages.find(
 			(entry) => entry.stageId === dependency.stageId,
@@ -1864,8 +2012,7 @@ it("binds and hashes a present required directory input", async () => {
 	await mkdir("data/discovery-ledger", { recursive: true });
 	await writeFile("data/discovery-ledger/ring1.json", "{}\n");
 	const manifest = await engine.createManifest(editionContext());
-	const stage = getStageById("wfs_b04_mandatory_coding_agent_monitoring");
-	if (!stage) throw new Error("B04 is not registered");
+	const stage = discoveryDirectoryFixtureStage();
 	for (const dependency of stage.dependencies) {
 		const record = manifest.stages.find(
 			(entry) => entry.stageId === dependency.stageId,

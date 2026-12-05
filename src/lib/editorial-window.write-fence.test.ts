@@ -2,51 +2,51 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { initExecutionManifest } from "./editorial-window.js";
+import { getEditorialWindow } from "./editorial-window.js";
+import { WorkflowOrchestrator } from "./workflow-orchestrator/engine.js";
 import {
-	claimEditionLock,
-	withOwnedEditionLock,
-} from "./workflow-orchestrator/edition-lock.js";
-import { runWithEditionWriteFence } from "./workflow-orchestrator/write-fence.js";
+	CliOptionsSchema,
+	type EditionContext,
+} from "./workflow-orchestrator/schema.js";
+import { claimEditionLock } from "./workflow-orchestrator/edition-lock.js";
 
 it("does not initialize an execution manifest after lock takeover", async () => {
 	const previousWorkingDirectory = process.cwd();
 	const testRoot = await mkdtemp(
 		join(tmpdir(), "editorial-window-write-fence-"),
 	);
-	const editionId = "edition_2099-01-15";
+	const editionDate = "2099-01-15";
+	const editionId = `edition_${editionDate}`;
+	const engine = new WorkflowOrchestrator(
+		CliOptionsSchema.parse({ mode: "EXECUTE" }),
+	);
 
 	try {
 		process.chdir(testRoot);
-		const owner = await claimEditionLock(editionId, false);
-
-		let signalExecutionStarted!: () => void;
-		let allowManifestInitialization!: () => void;
-		const executionStarted = new Promise<void>((resolve) => {
-			signalExecutionStarted = resolve;
-		});
-		const manifestPermission = new Promise<void>((resolve) => {
-			allowManifestInitialization = resolve;
-		});
-
-		const staleExecution = runWithEditionWriteFence(
-			(publish) => withOwnedEditionLock(owner, publish),
-			async () => {
-				signalExecutionStarted();
-				await manifestPermission;
-				return initExecutionManifest({ editionDate: "2099-01-15" });
+		const window = getEditorialWindow(editionDate);
+		const context: EditionContext = {
+			editionId,
+			editionDate,
+			timezone: "Europe/Amsterdam",
+			reportingWindow: {
+				start: window.start,
+				end: window.end,
+				startZoned: window.startZoned.toString(),
+				endZoned: window.endZoned.toString(),
+				durationHours: window.durationHours,
 			},
-		);
-
-		await executionStarted;
+			windowResolvedAt: window.end,
+		};
+		await engine.acquireLock(context);
 		await claimEditionLock(editionId, true);
-		allowManifestInitialization();
-
-		await expect(staleExecution).rejects.toThrow("CONCURRENT_EXECUTION");
+		await expect(engine.createManifest(context)).rejects.toThrow(
+			"CONCURRENT_EXECUTION",
+		);
 		await expect(
 			readdir(join(testRoot, "data", "execution-manifests")),
 		).rejects.toMatchObject({ code: "ENOENT" });
 	} finally {
+		await engine.releaseLock().catch(() => undefined);
 		process.chdir(previousWorkingDirectory);
 		await rm(testRoot, { recursive: true, force: true });
 	}

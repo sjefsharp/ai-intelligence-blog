@@ -12,24 +12,7 @@ export {
 	runRing3Discovery,
 } from "./ring-collection.js";
 
-/**
- * Persist discovery results and evidence
- * Entry point for workflow stage B05_PERSIST_DISCOVERY_EVIDENCE
- */
-export async function persistDiscoveryEvidence(input: any): Promise<any> {
-	// Consolidate discovery results from all rings.
-	const consolidatedItems: any[] = [];
-
-	return {
-		"consolidated-discovery": { items: consolidatedItems },
-		"complete-discovery-ledger": {
-			editionDate: input.editionDate,
-			rings: ["ring1", "ring2", "ring3"],
-			items: consolidatedItems,
-			completedAt: new Date().toISOString(),
-		},
-	};
-}
+export { persistDiscoveryEvidence } from "./consolidation.js";
 
 /**
  * Validate discovery coverage and record gaps

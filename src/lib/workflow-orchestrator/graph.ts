@@ -743,6 +743,18 @@ const B05_PERSIST_DISCOVERY_EVIDENCE: StageDefinitionInput = {
 	],
 	inputContract: {
 		requiredArtifacts: [
+			{
+				artifactId: "ring1-discovered",
+				path: "data/discovered/ring1_{edition}.jsonl",
+			},
+			{
+				artifactId: "ring2-discovered",
+				path: "data/discovered/ring2_{edition}.jsonl",
+			},
+			{
+				artifactId: "ring3-discovered",
+				path: "data/discovered/ring3_{edition}.jsonl",
+			},
 			{ ...artifactRef("DISCOVERY_LEDGER"), artifactId: "ring1-ledger" },
 			{ ...artifactRef("DISCOVERY_LEDGER"), artifactId: "ring2-ledger" },
 			{ ...artifactRef("DISCOVERY_LEDGER"), artifactId: "ring3-ledger" },
@@ -762,7 +774,8 @@ const B05_PERSIST_DISCOVERY_EVIDENCE: StageDefinitionInput = {
 			{
 				artifactId: "complete-discovery-ledger",
 				path: "data/discovery-ledger/{edition}_complete_*.json",
-				description: "Complete ledger entry with coverage metrics",
+				description:
+					"Consolidated source observations and references to each ring ledger",
 				required: true,
 			},
 		],

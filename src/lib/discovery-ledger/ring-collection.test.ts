@@ -1,12 +1,24 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	readdir,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+	persistDiscoveryEvidence,
 	runRing1Discovery,
 	runRing2Discovery,
 	runRing3Discovery,
 } from "./index.js";
+
+import { WorkflowOrchestrator } from "../workflow-orchestrator/engine.js";
+import { ALL_STAGES } from "../workflow-orchestrator/graph.js";
+import { CliOptionsSchema } from "../workflow-orchestrator/schema.js";
 
 const originalCwd = process.cwd();
 const editionDate = "2026-03-29";
@@ -37,6 +49,132 @@ afterEach(async () => {
 	process.chdir(originalCwd);
 	await rm(root, { recursive: true, force: true });
 });
+
+it("runs initialization and discovery through both coverage gates offline", async () => {
+	await writeFile("data/research-taxonomy.yml", "domains: [{ id: testing }]");
+	await writeFile(
+		"data/sources.yml",
+		JSON.stringify({
+			sources: [1, 2, 3].map((ring) => ({
+				id: `ring-${ring}`,
+				status: "active",
+				type: "rss",
+				url: `https://example.test/ring-${ring}`,
+				ringAffinity: [ring],
+				tier: 2,
+				lang: "en",
+				tags: ["testing"],
+				addedDate: "2026-03-01T00:00:00Z",
+				lastVerified: "2026-03-01T00:00:00Z",
+				criticality: ring === 1 ? "mandatory" : "standard",
+			})),
+		}),
+	);
+	const fetchFeed = vi.fn(async (request: RequestInfo | URL) => {
+		const url = String(request);
+		if (!/^https:\/\/example\.test\/ring-[123]$/.test(url))
+			throw new Error(`Unexpected fetch ${url}`);
+		return new Response(
+			`<rss version="2.0"><channel><title>Fixture</title><item><title>Release</title><link>${url}/release</link><pubDate>Sat, 28 Mar 2026 10:00:00 GMT</pubDate></item></channel></rss>`,
+			{
+				headers: { "content-type": "application/rss+xml" },
+			},
+		);
+	});
+	vi.stubGlobal("fetch", fetchFeed);
+	const stages = ALL_STAGES.filter(
+		({ phase }) =>
+			phase === "PHASE_A_EDITION_INIT" ||
+			phase === "PHASE_B_RESEARCH_DISCOVERY",
+	);
+	await new WorkflowOrchestrator(
+		CliOptionsSchema.parse({
+			mode: "EXECUTE",
+			outputDir: "manifests",
+			onlyStages: stages.map(({ stageId }) => stageId),
+		}),
+	).run(editionDate);
+	expect(fetchFeed).toHaveBeenCalledTimes(3);
+	const filenames = (await readdir("manifests")).filter((name) =>
+		name.endsWith(".json"),
+	);
+	expect(filenames).toHaveLength(1);
+	const manifest = JSON.parse(
+		await readFile(join("manifests", filenames[0]), "utf8"),
+	);
+	for (const { stageId } of stages) {
+		expect(manifest.stages).toContainEqual(
+			expect.objectContaining({ stageId, state: "SUCCEEDED" }),
+		);
+	}
+	const items = (
+		await readFile(`data/discovered/${editionDate}.jsonl`, "utf8")
+	)
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	expect(items.map(({ sourceId }) => sourceId)).toEqual([
+		"ring-1",
+		"ring-2",
+		"ring-3",
+	]);
+});
+
+it.each(["swapped ledger", "unobserved source"])(
+	"rejects consolidation with a %s",
+	async (defect) => {
+		await mkdir("data/discovery-ledger");
+		await mkdir("data/discovered");
+		for (const ring of [1, 2, 3]) {
+			await writeFile(
+				`data/discovery-ledger/${ring}.json`,
+				JSON.stringify({
+					executionContext: {
+						editionDate,
+						rings: [ring],
+						sourceIds: [`ring-${ring}`],
+					},
+					sourceRecords: [
+						{
+							sourceId: `ring-${ring}`,
+							status: "CHECKED_FOUND",
+							rings: [ring],
+						},
+					],
+				}),
+			);
+			await writeFile(
+				`data/discovered/${ring}.jsonl`,
+				JSON.stringify({
+					id: `item-${ring}`,
+					sourceId:
+						ring === 1 && defect === "unobserved source"
+							? "unknown"
+							: `ring-${ring}`,
+					ring,
+				}),
+			);
+		}
+		await expect(
+			persistDiscoveryEvidence({
+				editionDate,
+				"ring1-ledger": `data/discovery-ledger/${defect === "swapped ledger" ? 2 : 1}.json`,
+				"ring2-ledger": "data/discovery-ledger/2.json",
+				"ring3-ledger": "data/discovery-ledger/3.json",
+				"ring1-discovered": "data/discovered/1.jsonl",
+				"ring2-discovered": "data/discovered/2.jsonl",
+				"ring3-discovered": "data/discovered/3.jsonl",
+			}),
+		).rejects.toThrow(
+			defect === "swapped ledger"
+				? /Ledger does not belong/
+				: /no matching Ring 1 source observation/,
+		);
+		await expect(
+			readFile(`data/discovered/${editionDate}.jsonl`),
+		).rejects.toMatchObject({ code: "ENOENT" });
+	},
+);
 
 it("rejects an invalid edition before reading the registry", async () => {
 	await expect(

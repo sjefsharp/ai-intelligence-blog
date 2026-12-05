@@ -1404,6 +1404,11 @@ it("allows validation-only stages to consume virtual predecessor outputs", async
 				path: `data/discovery-ledger/${editionDate}_${ring}_*.json`,
 				required: true,
 			},
+			{
+				artifactId: `${ring}-discovered`,
+				path: `data/discovered/${ring}_${editionDate}.jsonl`,
+				required: true,
+			},
 		];
 	}
 	await engine.persistManifest();
@@ -1426,7 +1431,7 @@ it("allows validation-only stages to consume virtual predecessor outputs", async
 	const result = await engine.executeStage(stage);
 
 	expect(result.state).toBe("SUCCEEDED");
-	expect(result.inputArtifacts).toHaveLength(3);
+	expect(result.inputArtifacts).toHaveLength(6);
 	expect(result.inputHashes).toEqual({});
 });
 
@@ -2116,7 +2121,15 @@ it("binds predecessor files inside a declared directory input", async () => {
 		}),
 	});
 
-	const result = await engine.executeStage(stage);
+	const result = await engine.executeStage({
+		...stage,
+		inputContract: {
+			...stage.inputContract,
+			requiredArtifacts: stage.inputContract.requiredArtifacts.filter(
+				({ artifactId }) => artifactId.endsWith("-ledger"),
+			),
+		},
+	});
 
 	expect(result.state).toBe("SUCCEEDED");
 	for (const output of predecessorOutputs) {

@@ -35,6 +35,7 @@ import {
 	createDiscoveryLedger,
 } from "../discovery-ledger/index.js";
 import type { ExecutionContext } from "../discovery-ledger/types.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 export interface OrchestratorConfig {
 	/** Path to source registry YAML */
@@ -321,25 +322,32 @@ export class CollectionOrchestrator {
 					);
 				}
 
-				// Update checkpoint
-				if (result.items.length > 0) {
-					const latestItem = result.items.reduce((latest, item) =>
-						new Date(item.publishedAt) >
-						new Date(latest.publishedAt)
-							? item
-							: latest,
+				await fencedWrite(async () => {
+					// Update checkpoint
+					const latestItem = result.items.reduce<
+						CollectedItem | undefined
+					>(
+						(latest, item) =>
+							!latest ||
+							new Date(item.publishedAt) >
+								new Date(latest.publishedAt)
+								? item
+								: latest,
+						undefined,
 					);
-					this.checkpoints.set(source.sourceId, {
-						sourceId: source.sourceId,
-						cursor: latestItem.id,
-						lastProcessedAt: latestItem.publishedAt,
-						itemsProcessed: result.items.length,
-						checkpointAt: new Date().toISOString(),
-					});
-				}
+					if (latestItem) {
+						this.checkpoints.set(source.sourceId, {
+							sourceId: source.sourceId,
+							cursor: latestItem.id,
+							lastProcessedAt: latestItem.publishedAt,
+							itemsProcessed: result.items.length,
+							checkpointAt: new Date().toISOString(),
+						});
+					}
 
-				// Persist items
-				await this.persistItems(source, result.items);
+					// Persist items
+					await this.persistItems(source, result.items);
+				});
 
 				await semaphore.release();
 
@@ -580,19 +588,21 @@ export class CollectionOrchestrator {
 	}
 
 	private async saveCheckpoints(): Promise<void> {
-		await fs.mkdir(this.config.checkpointDir, { recursive: true });
+		await fencedWrite(async () => {
+			await fs.mkdir(this.config.checkpointDir, { recursive: true });
 
-		for (const [sourceId, checkpoint] of this.checkpoints) {
-			const filePath = path.join(
-				this.config.checkpointDir,
-				`${sourceId}.json`,
-			);
-			await fs.writeFile(
-				filePath,
-				JSON.stringify(checkpoint, null, 2),
-				"utf-8",
-			);
-		}
+			for (const [sourceId, checkpoint] of this.checkpoints) {
+				const filePath = path.join(
+					this.config.checkpointDir,
+					`${sourceId}.json`,
+				);
+				await fs.writeFile(
+					filePath,
+					JSON.stringify(checkpoint, null, 2),
+					"utf-8",
+				);
+			}
+		});
 	}
 
 	private sleep(ms: number): Promise<void> {

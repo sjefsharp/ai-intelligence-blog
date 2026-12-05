@@ -794,7 +794,7 @@ const B06_VALIDATE_DISCOVERY_COVERAGE: StageDefinitionInput = {
 	stageId: stageId("b06_validate_discovery_coverage"),
 	name: "Validate Discovery Coverage & Record Gaps",
 	description:
-		"Compute coverage metrics by ring, domain, organization, criticality; explicitly record missing/inaccessible sources as gaps",
+		"Require a completed source check in each discovery ring and report unsuccessful checks as gaps",
 	phase: "PHASE_B_RESEARCH_DISCOVERY",
 	dependencies: [
 		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },

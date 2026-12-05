@@ -72,8 +72,4 @@ export async function persistDiscoveryEvidence(input: any): Promise<any> {
  * Validate discovery coverage and record gaps
  * Entry point for workflow stage B06_VALIDATE_DISCOVERY_COVERAGE
  */
-export async function validateCoverage(input: any): Promise<any> {
-	const ledger = getLedger(input);
-	const stats = await ledger.getStats();
-	return { "coverage-report": stats };
-}
+export { validateCoverage } from "./coverage.js";

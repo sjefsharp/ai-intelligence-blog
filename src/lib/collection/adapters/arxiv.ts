@@ -243,6 +243,12 @@ export class ArxivAdapter implements SourceAdapter {
 				? config.parseOptions.categories
 				: [config.parseOptions.categories];
 			parts.push(cats.map((c) => `cat:${c}`).join(" OR "));
+		} else {
+			const category =
+				/^https:\/\/(?:[a-z]+\.)?arxiv\.org\/rss\/([a-z-]+\.[A-Z]{2,3})\/?$/.exec(
+					config.url,
+				)?.[1];
+			if (category) parts.push(`cat:${category}`);
 		}
 
 		if (config.parseOptions?.authors) {

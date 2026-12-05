@@ -142,6 +142,8 @@ flowchart LR
 | **Community coding agents & AI editors** | Cline, OpenCode, Aider, Kilo Code, Goose, Continue (acquired)                                                                                    | GitHub releases Atom feeds, official RSS (opencode.ai/changelog.xml), Havoptic per-tool feeds                                      | 3    | 12 months      |
 | **AI coding tool aggregators**           | Havoptic (combined + per-tool feeds), Agentic Index, DevAgentRadar                                                                               | RSS feeds (havoptic.com/feed.xml, agenticindex.io/feeds/changes.xml, devagentradar.com/api/radar/feed.xml)                         | 3    | 12 months      |
 
+The automated registry starts with `arxiv-cs-se` for Ring 2 and the three comparative feeds `havoptic-combined`, `agentic-index-changes`, and `devagentradar-feed` for Ring 3. These assignments do not change source tiers or the mandatory monitoring list. The arXiv adapter uses the category in the registered RSS URL to query the arXiv API.
+
 ### Ring 3 Discovery Pipeline (Curated + Semi-Automated)
 
 ```mermaid

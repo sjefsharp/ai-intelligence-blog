@@ -20,6 +20,42 @@ import { WorkflowOrchestrator } from "../workflow-orchestrator/engine.js";
 import { ALL_STAGES } from "../workflow-orchestrator/graph.js";
 import { CliOptionsSchema } from "../workflow-orchestrator/schema.js";
 
+import { parse } from "yaml";
+
+it("declares an active source for each production ring without promoting comparative sources", async () => {
+	const registry = parse(
+		await readFile(
+			new URL("../../../data/sources.yml", import.meta.url),
+			"utf8",
+		),
+	) as {
+		sources: {
+			id: string;
+			status: string;
+			criticality?: string;
+			ringAffinity?: number[];
+		}[];
+	};
+	const active = registry.sources.filter(({ status }) => status === "active");
+	expect(
+		active
+			.filter(({ criticality }) => criticality === "mandatory")
+			.map(({ id }) => id),
+	).toEqual([
+		"vscode-releases",
+		"github-copilot-cli-releases",
+		"github-copilot-vscode",
+		"github-copilot-coding-agent",
+	]);
+	expect(
+		new Set(
+			active.flatMap(
+				({ ringAffinity }) => ringAffinity?.slice(0, 1) ?? [],
+			),
+		),
+	).toEqual(new Set([1, 2, 3]));
+});
+
 const originalCwd = process.cwd();
 const editionDate = "2026-03-29";
 let root: string;

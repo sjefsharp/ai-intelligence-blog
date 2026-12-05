@@ -182,6 +182,26 @@ describe("ArxivAdapter", () => {
 			expect(callUrl).toContain("cat%3Acs.CL");
 		});
 
+		it("uses the category from the registered RSS URL when no query is configured", async () => {
+			const retrieve = vi.fn(
+				async (_url: string) => new Response("<feed></feed>"),
+			);
+			global.fetch = retrieve;
+			await adapter.retrieve({
+				type: "arxiv",
+				url: "https://arxiv.org/rss/cs.SE",
+				sourceId: "arxiv-cs-se",
+				ringAffinity: [2],
+				researchDomains: [],
+				subdomainTags: [],
+			});
+			expect(
+				new URL(retrieve.mock.calls[0][0]).searchParams.get(
+					"search_query",
+				),
+			).toBe("cat:cs.SE");
+		});
+
 		it("builds query from authors", async () => {
 			const mockResponse = {
 				ok: true,

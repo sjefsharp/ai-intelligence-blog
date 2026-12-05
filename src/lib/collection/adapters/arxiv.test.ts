@@ -184,7 +184,8 @@ describe("ArxivAdapter", () => {
 
 		it("uses the category from the registered RSS URL when no query is configured", async () => {
 			const retrieve = vi.fn(
-				async (_url: string) => new Response("<feed></feed>"),
+				async (_input: RequestInfo | URL) =>
+					new Response("<feed></feed>"),
 			);
 			global.fetch = retrieve;
 			await adapter.retrieve({
@@ -196,7 +197,7 @@ describe("ArxivAdapter", () => {
 				subdomainTags: [],
 			});
 			expect(
-				new URL(retrieve.mock.calls[0][0]).searchParams.get(
+				new URL(String(retrieve.mock.calls[0][0])).searchParams.get(
 					"search_query",
 				),
 			).toBe("cat:cs.SE");

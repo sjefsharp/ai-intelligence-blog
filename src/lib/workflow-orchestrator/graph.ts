@@ -494,7 +494,7 @@ const B01_RING1_DISCOVERY: StageDefinitionInput = {
 			{
 				...artifactRef("DISCOVERY_LEDGER"),
 				artifactId: "ring1-ledger",
-				path: "data/discovery-ledger/{edition}_ring1_*.json",
+				path: "data/discovery-ledger/{edition}_*.json",
 				description:
 					"Ring 1 monitoring records with INACCESSIBLE/CHECKED_NONE/CHECKED_FOUND status",
 				required: true,
@@ -565,7 +565,7 @@ const B02_RING2_DISCOVERY: StageDefinitionInput = {
 			{
 				...artifactRef("DISCOVERY_LEDGER"),
 				artifactId: "ring2-ledger",
-				path: "data/discovery-ledger/{edition}_ring2_*.json",
+				path: "data/discovery-ledger/{edition}_*.json",
 				description: "Ring 2 monitoring records",
 				required: true,
 			},
@@ -635,7 +635,7 @@ const B03_RING3_DISCOVERY: StageDefinitionInput = {
 			{
 				...artifactRef("DISCOVERY_LEDGER"),
 				artifactId: "ring3-ledger",
-				path: "data/discovery-ledger/{edition}_ring3_*.json",
+				path: "data/discovery-ledger/{edition}_*.json",
 				description: "Ring 3 monitoring records",
 				required: true,
 			},

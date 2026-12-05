@@ -305,6 +305,8 @@ export interface CollectionJob {
 	name: string;
 	/** Sources to collect */
 	sourceIds: string[];
+	/** Edition assigned by the workflow. */
+	editionDate?: string;
 	/** Discovery rings to include */
 	rings: DiscoveryRing[];
 	/** Time window for collection */
@@ -343,6 +345,7 @@ export interface CollectionJobResult {
 	startedAt: string;
 	completedAt: string;
 	durationMs: number;
+	ledgerPath?: string;
 	sourcesAttempted: number;
 	sourcesSuccessful: number;
 	sourcesFailed: number;

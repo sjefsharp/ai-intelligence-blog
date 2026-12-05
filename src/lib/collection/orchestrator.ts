@@ -33,7 +33,7 @@ import path from "path";
 import {
 	DiscoveryLedger,
 	createDiscoveryLedger,
-} from "../discovery-ledger/index.js";
+} from "../discovery-ledger/ledger.js";
 import type { ExecutionContext } from "../discovery-ledger/types.js";
 import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
@@ -242,27 +242,24 @@ export class CollectionOrchestrator {
 		let totalItemsCollected = 0;
 		let totalNewItems = 0;
 
-		// Start discovery ledger execution if enabled
-		if (this.ledger && job.writeLedger) {
-			// Determine edition date from job or use today
-			const editionDate = job.timeWindow
-				? job.timeWindow.start.split("T")[0]
-				: new Date().toISOString().split("T")[0];
-
+		const requested = new Set(job.sourceIds);
+		const sources = [...this.sourceRegistry.values()].filter(
+			(source) =>
+				job.rings.includes(source.ringAffinity[0]) &&
+				(requested.size === 0 || requested.has(source.sourceId)),
+		);
+		if (this.ledger && job.writeLedger && sources.length > 0) {
+			const editionDate =
+				job.editionDate ??
+				job.timeWindow?.start.split("T")[0] ??
+				startedAt.split("T")[0];
 			this.currentExecutionContext = await this.ledger.startExecution(
 				editionDate,
 				job.rings,
-				job.sourceIds.length > 0
-					? job.sourceIds
-					: Array.from(this.sourceRegistry.keys()),
-				"1.0.0", // collector version - could be from package.json
+				sources.map(({ sourceId }) => sourceId),
+				"1.0.0",
 			);
 		}
-
-		// Filter sources by ring
-		const sources = Array.from(this.sourceRegistry.values()).filter((s) =>
-			job.rings.includes(s.ringAffinity[0]),
-		);
 
 		// Apply time window filter if specified
 		let filteredSources = sources;
@@ -441,9 +438,11 @@ export class CollectionOrchestrator {
 		// Save checkpoints
 		await this.saveCheckpoints();
 
+		let ledgerPath: string | undefined;
 		// Complete discovery ledger execution
 		if (this.ledger && job.writeLedger && this.currentExecutionContext) {
-			await this.ledger.completeExecution();
+			const entry = await this.ledger.completeExecution();
+			ledgerPath = this.ledger.entryPath(entry);
 			this.currentExecutionContext = null;
 		}
 
@@ -454,6 +453,7 @@ export class CollectionOrchestrator {
 			startedAt,
 			completedAt,
 			durationMs: Date.now() - new Date(startedAt).getTime(),
+			ledgerPath,
 			sourcesAttempted: filteredSources.length,
 			sourcesSuccessful,
 			sourcesFailed,
@@ -544,6 +544,7 @@ export class CollectionOrchestrator {
 		source: SourceConfig,
 		items: CollectedItem[],
 	): Promise<void> {
+		await fs.mkdir(this.config.outputDir, { recursive: true });
 		const dateStr = new Date().toISOString().split("T")[0];
 		const filePath = path.join(this.config.outputDir, `${dateStr}.jsonl`);
 

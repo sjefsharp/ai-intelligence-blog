@@ -58,28 +58,7 @@ export interface OrchestratorConfig {
 	ledgerHistoryRetentionDays?: number;
 }
 
-export interface DiscoveredItemRecord {
-	id: string;
-	sourceId: string;
-	ring: DiscoveryRing;
-	publishedAt: string;
-	firstDisclosedAt?: string;
-	eventDate?: string;
-	lastUpdatedAt?: string;
-	retrievedAt: string;
-	sourceTimezone?: string;
-	timestampConfidence?: number;
-	url: string;
-	title: string;
-	summary?: string;
-	authors?: string[];
-	contentHash: string;
-	content?: string;
-	rawMetadata: Record<string, unknown>;
-	tags?: string[];
-	language?: string;
-	researchDomains?: string[];
-	subdomainTags?: string[];
+export interface DiscoveredItemRecord extends CollectedItem {
 	discoveredAt: string;
 	status: "new" | "updated" | "duplicate";
 }
@@ -325,14 +304,15 @@ export class CollectionOrchestrator {
 						CollectedItem | undefined
 					>(
 						(latest, item) =>
-							!latest ||
-							new Date(item.publishedAt) >
-								new Date(latest.publishedAt)
+							item.publishedAt &&
+							(!latest?.publishedAt ||
+								Date.parse(item.publishedAt) >
+									Date.parse(latest.publishedAt))
 								? item
 								: latest,
 						undefined,
 					);
-					if (latestItem) {
+					if (latestItem?.publishedAt) {
 						this.checkpoints.set(source.sourceId, {
 							sourceId: source.sourceId,
 							cursor: latestItem.id,

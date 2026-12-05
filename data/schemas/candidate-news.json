@@ -202,6 +202,9 @@
     "notes": {
       "type": "string",
       "description": "Editorial notes"
+    },
+    "temporalEligibility": {
+      "$ref": "canonical-fact-dossier.json#/properties/candidates/items/properties/temporalEligibility"
     }
   },
   "additionalProperties": false

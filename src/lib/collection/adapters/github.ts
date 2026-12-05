@@ -172,8 +172,8 @@ export class GitHubAdapter implements SourceAdapter {
 			// Sort by published date descending
 			allItems.sort(
 				(a, b) =>
-					new Date(b.publishedAt).getTime() -
-					new Date(a.publishedAt).getTime(),
+					Date.parse(b.publishedAt ?? "") -
+					Date.parse(a.publishedAt ?? ""),
 			);
 
 			// Limit items if configured

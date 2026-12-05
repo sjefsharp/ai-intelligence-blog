@@ -31,7 +31,7 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-it("does not persist discovery history or checkpoints after takeover during retrieval", async () => {
+async function createCollector() {
 	await writeFile(
 		"sources.yml",
 		JSON.stringify({
@@ -47,14 +47,6 @@ it("does not persist discovery history or checkpoints after takeover during retr
 		}),
 	);
 	await mkdir("history");
-	const previousHistory =
-		JSON.stringify({
-			id: "previous",
-			sourceId: "fixture",
-			contentHash: "old",
-		}) + "\n";
-	const historyFile = `${new Date().toISOString().slice(0, 10)}.jsonl`;
-	await writeFile(join("history", historyFile), previousHistory);
 	const orchestrator = new CollectionOrchestrator({
 		sourceRegistryPath: "sources.yml",
 		outputDir: "history",
@@ -65,6 +57,100 @@ it("does not persist discovery history or checkpoints after takeover during retr
 		userAgent: "test",
 	});
 	await orchestrator.initialize();
+	return orchestrator;
+}
+
+function fetchFixtureFeed(items: { slug: string; publishedAt: string }[]) {
+	const entries = items.map(
+		({ slug, publishedAt }) =>
+			`<item><title>${slug}</title><link>https://example.test/${slug}</link><pubDate>${publishedAt}</pubDate></item>`,
+	);
+	return new Response(
+		`<rss version="2.0"><channel><title>Fixture</title>${entries.join("")}</channel></rss>`,
+		{
+			headers: { "content-type": "application/rss+xml" },
+		},
+	);
+}
+
+it("stores the newest item in the checkpoint for an authorized run", async () => {
+	const orchestrator = await createCollector();
+	const owner = await claimEditionLock(editionId, false);
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () =>
+			fetchFixtureFeed([
+				{ slug: "older", publishedAt: "Sat, 28 Mar 2026 10:00:00 GMT" },
+				{
+					slug: "newest",
+					publishedAt: "Sat, 28 Mar 2026 12:00:00 GMT",
+				},
+				{
+					slug: "middle",
+					publishedAt: "Sat, 28 Mar 2026 11:00:00 GMT",
+				},
+			]),
+		),
+	);
+
+	const result = await runWithEditionWriteFence(
+		(publish) => withOwnedEditionLock(owner, publish),
+		() =>
+			orchestrator.runJob({
+				jobId: "fixture",
+				name: "Fixture",
+				sourceIds: [],
+				rings: [1],
+				outputDir: "history",
+			}),
+	);
+	const newest = result.results[0]?.items.find(
+		({ title }) => title === "newest",
+	);
+	expect(newest).toBeDefined();
+	expect(
+		JSON.parse(await readFile(join("checkpoints", "fixture.json"), "utf8")),
+	).toMatchObject({
+		cursor: newest?.id,
+		lastProcessedAt: "2026-03-28T12:00:00.000Z",
+		itemsProcessed: 3,
+	});
+});
+
+it("does not create a source checkpoint for an empty feed", async () => {
+	const orchestrator = await createCollector();
+	const owner = await claimEditionLock(editionId, false);
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => fetchFixtureFeed([])),
+	);
+
+	const result = await runWithEditionWriteFence(
+		(publish) => withOwnedEditionLock(owner, publish),
+		() =>
+			orchestrator.runJob({
+				jobId: "fixture",
+				name: "Fixture",
+				sourceIds: [],
+				rings: [1],
+				outputDir: "history",
+			}),
+	);
+
+	expect(result.results[0]?.status).toBe("CHECKED_NONE");
+	expect(await readdir("checkpoints")).toEqual([]);
+});
+
+it("does not persist discovery history or checkpoints after takeover during retrieval", async () => {
+	const orchestrator = await createCollector();
+	const previousHistory =
+		JSON.stringify({
+			id: "previous",
+			sourceId: "fixture",
+			contentHash: "old",
+		}) + "\n";
+	const historyFile = `${new Date().toISOString().slice(0, 10)}.jsonl`;
+	await writeFile(join("history", historyFile), previousHistory);
 	const owner = await claimEditionLock(editionId, false);
 	const fetchFeed = vi.fn(async () => {
 		await claimEditionLock(editionId, true);

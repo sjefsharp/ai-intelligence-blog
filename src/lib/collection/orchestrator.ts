@@ -324,14 +324,18 @@ export class CollectionOrchestrator {
 
 				await fencedWrite(async () => {
 					// Update checkpoint
-					if (result.items.length > 0) {
-						const latestItem = result.items.reduce(
-							(latest, item) =>
-								new Date(item.publishedAt) >
+					const latestItem = result.items.reduce<
+						CollectedItem | undefined
+					>(
+						(latest, item) =>
+							!latest ||
+							new Date(item.publishedAt) >
 								new Date(latest.publishedAt)
-									? item
-									: latest,
-						);
+								? item
+								: latest,
+						undefined,
+					);
+					if (latestItem) {
 						this.checkpoints.set(source.sourceId, {
 							sourceId: source.sourceId,
 							cursor: latestItem.id,

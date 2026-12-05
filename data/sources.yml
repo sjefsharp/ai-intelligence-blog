@@ -173,6 +173,7 @@ sources:
     status: active
 
   - id: arxiv-cs-se
+    ringAffinity: [2]
     tier: 1
     type: arxiv
     url: https://arxiv.org/rss/cs.SE
@@ -1328,6 +1329,7 @@ sources:
 
   # --- Havoptic Aggregated Feeds (Comparative Monitoring - Aggregator) ---
   - id: havoptic-combined
+    ringAffinity: [3]
     tier: 3
     type: rss
     url: https://www.havoptic.com/feed.xml
@@ -1356,6 +1358,7 @@ sources:
 
   # --- Agentic Index (Comparative Monitoring - Aggregator) ---
   - id: agentic-index-changes
+    ringAffinity: [3]
     tier: 3
     type: rss
     url: https://agenticindex.io/feeds/changes.xml
@@ -1377,6 +1380,7 @@ sources:
 
   # --- DevAgentRadar (Comparative Monitoring - Aggregator) ---
   - id: devagentradar-feed
+    ringAffinity: [3]
     tier: 3
     type: rss
     url: https://www.devagentradar.com/api/radar/feed.xml

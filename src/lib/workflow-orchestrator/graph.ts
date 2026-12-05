@@ -494,7 +494,7 @@ const B01_RING1_DISCOVERY: StageDefinitionInput = {
 			{
 				...artifactRef("DISCOVERY_LEDGER"),
 				artifactId: "ring1-ledger",
-				path: "data/discovery-ledger/{edition}_ring1_*.json",
+				path: "data/discovery-ledger/{edition}_*.json",
 				description:
 					"Ring 1 monitoring records with INACCESSIBLE/CHECKED_NONE/CHECKED_FOUND status",
 				required: true,
@@ -565,7 +565,7 @@ const B02_RING2_DISCOVERY: StageDefinitionInput = {
 			{
 				...artifactRef("DISCOVERY_LEDGER"),
 				artifactId: "ring2-ledger",
-				path: "data/discovery-ledger/{edition}_ring2_*.json",
+				path: "data/discovery-ledger/{edition}_*.json",
 				description: "Ring 2 monitoring records",
 				required: true,
 			},
@@ -635,7 +635,7 @@ const B03_RING3_DISCOVERY: StageDefinitionInput = {
 			{
 				...artifactRef("DISCOVERY_LEDGER"),
 				artifactId: "ring3-ledger",
-				path: "data/discovery-ledger/{edition}_ring3_*.json",
+				path: "data/discovery-ledger/{edition}_*.json",
 				description: "Ring 3 monitoring records",
 				required: true,
 			},
@@ -743,6 +743,18 @@ const B05_PERSIST_DISCOVERY_EVIDENCE: StageDefinitionInput = {
 	],
 	inputContract: {
 		requiredArtifacts: [
+			{
+				artifactId: "ring1-discovered",
+				path: "data/discovered/ring1_{edition}.jsonl",
+			},
+			{
+				artifactId: "ring2-discovered",
+				path: "data/discovered/ring2_{edition}.jsonl",
+			},
+			{
+				artifactId: "ring3-discovered",
+				path: "data/discovered/ring3_{edition}.jsonl",
+			},
 			{ ...artifactRef("DISCOVERY_LEDGER"), artifactId: "ring1-ledger" },
 			{ ...artifactRef("DISCOVERY_LEDGER"), artifactId: "ring2-ledger" },
 			{ ...artifactRef("DISCOVERY_LEDGER"), artifactId: "ring3-ledger" },
@@ -762,7 +774,8 @@ const B05_PERSIST_DISCOVERY_EVIDENCE: StageDefinitionInput = {
 			{
 				artifactId: "complete-discovery-ledger",
 				path: "data/discovery-ledger/{edition}_complete_*.json",
-				description: "Complete ledger entry with coverage metrics",
+				description:
+					"Consolidated source observations and references to each ring ledger",
 				required: true,
 			},
 		],

@@ -1276,12 +1276,19 @@ export class DiscoveryLedger {
 	/**
 	 * Persist ledger entry to disk
 	 */
+	entryPath(entry: DiscoveryLedgerEntry): string {
+		const { editionDate, executionId } = entry.executionContext;
+		return path.join(
+			this.ledgerDir,
+			`${editionDate}_${executionId.slice(0, 8)}.json`,
+		);
+	}
+
 	private async persistEntry(entry: DiscoveryLedgerEntry): Promise<void> {
 		await fencedWrite(async () => {
 			await fs.mkdir(this.ledgerDir, { recursive: true });
 
-			const filename = `${entry.executionContext.editionDate}_${entry.executionContext.executionId.slice(0, 8)}.json`;
-			const filepath = path.join(this.ledgerDir, filename);
+			const filepath = this.entryPath(entry);
 
 			await fs.writeFile(
 				filepath,

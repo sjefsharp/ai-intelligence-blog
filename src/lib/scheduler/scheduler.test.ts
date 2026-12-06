@@ -74,6 +74,13 @@ const PROJECT_ROOT = join(__dirname, "..", "..", "..");
 
 describe("Scheduler Configuration", () => {
 	describe("Configuration Schema Validation", () => {
+		it("requires only the active inference credential by default", () => {
+			const config = createDefaultSchedulerConfig(PROJECT_ROOT);
+			expect(config.environment.requiredVars).toEqual([
+				"OPENROUTER_API_KEY",
+			]);
+		});
+
 		it("should validate a correct default configuration", () => {
 			const config = createDefaultSchedulerConfig(PROJECT_ROOT);
 			const result = validateSchedulerConfig(config);

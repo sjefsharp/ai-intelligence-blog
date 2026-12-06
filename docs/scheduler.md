@@ -441,7 +441,7 @@ pnpm test
 
 1. Step 109 operational review complete
 2. Explicit authorization from repository owner
-3. API keys configured (OPENROUTER_API_KEY, GROQ_API_KEY)
+3. Configure `OPENROUTER_API_KEY` for inference.
 4. GitHub Pages deployment configured
 
 **Activation Steps:**

@@ -21,21 +21,21 @@
 
 ### Key Findings from Review Package (Confirmed)
 
-| Finding                                                 | Status    | Evidence                                                                           |
-| ------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------- |
-| P0-01: CI not running on PR #20                         | Confirmed | `mergeStateStatus=DIRTY` suppresses `pull_request` workflows                       |
-| P0-02: Research audit hardcodes `accessibility="open"`  | Confirmed | `src/lib/publication/research-audit-generator.ts:112`                              |
-| P0-03: Provider list drift (Groq in code, Nous in docs) | Confirmed | `free-llm-client.ts` has 7 providers; `README.md` mentions Nous                    |
-| P0-04: Schedule mismatch (06:00 UTC vs 05:00 Amsterdam) | Confirmed | `docs/ai-intelligence-contract.md:30` vs intended time                             |
-| P0-05: Ruleset lacks Code Owner review                  | Confirmed | Ruleset shows `require_code_owner_review: false`                                   |
-| P1-01: Three conflicting commit formats                 | Confirmed | Root AGENTS.md, CONTRIBUTING.md, commitlint.config.cjs differ                      |
-| P1-02: Branch validators diverge                        | Confirmed | lefthook.yml, commit-check.toml, ruleset.json have different regexes               |
-| P1-03: Stacked PRs lack CI coverage                     | Confirmed | Workflows filter `pull_request: branches: [main]`                                  |
-| P1-04: Heavy pre-commit, `--no-verify` anti-pattern     | Confirmed | lefthook runs full build/test on pre-push                                          |
-| P1-05: Content schema claims unenforced                 | Confirmed | `src/content.config.ts` lacks HTTPS-only, length caps, tag normalization           |
-| P1-06: Scripts AGENTS.md vs actual parser               | Confirmed | AGENTS.md says `commander`; code uses `node:util.parseArgs`                        |
-| P1-07: Cache/hash quality risks                         | Confirmed | `CacheManager.persist()` O(N²), `hashString` non-cryptographic, `require()` in ESM |
-| P1-08: Nested hash can lose data                        | Confirmed | `JSON.stringify(data, Object.keys(data).sort())` omits nested values               |
+| Finding                                                 | Status             | Evidence                                                                           |
+| ------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------- |
+| P0-01: CI not running on PR #20                         | Confirmed          | `mergeStateStatus=DIRTY` suppresses `pull_request` workflows                       |
+| P0-02: Research audit hardcodes `accessibility="open"`  | Confirmed          | `src/lib/publication/research-audit-generator.ts:112`                              |
+| P0-03: Provider list drift                              | Confirmed at audit | The runtime provider list and README disagreed at the audited revision.            |
+| P0-04: Schedule mismatch (06:00 UTC vs 05:00 Amsterdam) | Confirmed          | `docs/ai-intelligence-contract.md:30` vs intended time                             |
+| P0-05: Ruleset lacks Code Owner review                  | Confirmed          | Ruleset shows `require_code_owner_review: false`                                   |
+| P1-01: Three conflicting commit formats                 | Confirmed          | Root AGENTS.md, CONTRIBUTING.md, commitlint.config.cjs differ                      |
+| P1-02: Branch validators diverge                        | Confirmed          | lefthook.yml, commit-check.toml, ruleset.json have different regexes               |
+| P1-03: Stacked PRs lack CI coverage                     | Confirmed          | Workflows filter `pull_request: branches: [main]`                                  |
+| P1-04: Heavy pre-commit, `--no-verify` anti-pattern     | Confirmed          | lefthook runs full build/test on pre-push                                          |
+| P1-05: Content schema claims unenforced                 | Confirmed          | `src/content.config.ts` lacks HTTPS-only, length caps, tag normalization           |
+| P1-06: Scripts AGENTS.md vs actual parser               | Confirmed          | AGENTS.md says `commander`; code uses `node:util.parseArgs`                        |
+| P1-07: Cache/hash quality risks                         | Confirmed          | `CacheManager.persist()` O(N²), `hashString` non-cryptographic, `require()` in ESM |
+| P1-08: Nested hash can lose data                        | Confirmed          | `JSON.stringify(data, Object.keys(data).sort())` omits nested values               |
 
 ---
 
@@ -58,7 +58,7 @@
 - ✅ Reference actual repository paths (39 verified against Git tree at `d13daa6`)
 - ✅ Flag known mismatches without inventing enforcement
 - ✅ ≤100 lines (guideline met)
-- ✅ No duplicated Groq provider prescriptions in AGENTS.md (runtime code unchanged per constraints)
+- ✅ Removed duplicated provider instructions from AGENTS.md without changing runtime code in that audit.
 
 ### 2.2 Validation Evidence
 

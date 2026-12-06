@@ -1,5 +1,13 @@
 # AI Daily Intelligence — Scheduler Configuration
 
+## GitHub Actions publication
+
+The [Daily Edition workflow](../.github/workflows/daily-edition.yml) opens a pull request against `main` for an edition that passes publication acceptance. The branch is `ai/edition-YYYY-MM-DD`; it contains only that edition's directory. Manual `PLAN`, `VALIDATE`, and `DRY_RUN` runs do not open publication PRs. Merging a reviewed edition PR triggers the existing [GitHub Pages deployment](../.github/workflows/deploy.yml).
+
+To let the workflow create PRs with `GITHUB_TOKEN`, the repository owner must enable **Allow GitHub Actions to create and approve pull requests** under Settings → Actions → General → Workflow permissions. The workflow never approves or merges its own PR. GitHub may also require a maintainer to [approve the bot-created PR's CI run](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs) before the normal required checks run.
+
+## Systemd configuration
+
 **Version:** 1.0.0
 **Status:** PREPARED_AND_VALIDATED (Step 108)
 **Schedule:** Daily at 05:00 Europe/Amsterdam

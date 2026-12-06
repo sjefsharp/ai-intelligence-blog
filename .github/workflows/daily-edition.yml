@@ -17,8 +17,8 @@ on:
           - EXECUTE
 
 permissions:
-  contents: write # for committing generated editions
-  actions: read
+  contents: write
+  pull-requests: write
 
 concurrency:
   group: daily-edition
@@ -33,8 +33,6 @@ jobs:
       EDITION_SCHEDULER_ENABLED: "true"
       EDITION_DEPLOYMENT_AUTHORIZED: "true"
       EDITION_PUBLICATION_AUTHORIZED: "true"
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,28 +49,18 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run Daily Edition
-        run: |
-          bash scripts/scheduler/run-daily-edition.sh
+        id: edition
+        run: bash scripts/scheduler/run-daily-edition.sh
         shell: bash
         env:
-          EDITION_SCHEDULER_ENABLED: "true"
-          EDITION_DEPLOYMENT_AUTHORIZED: "true"
-          EDITION_PUBLICATION_AUTHORIZED: "true"
-          EXECUTION_MODE: EXECUTE
+          EXECUTION_MODE: ${{ github.event_name == 'schedule' && 'EXECUTE' || inputs.mode }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
 
-      - name: Commit generated editions
-        if: success()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if [[ -n "$(git status --porcelain)" ]]; then
-            git add -A
-            git commit -m "📅 chore(edition): Daily edition $(date -u +%Y-%m-%d)"
-            git push
-          else
-            echo "No changes to commit"
-          fi
+      - name: Open edition pull request
+        if: success() && github.ref == 'refs/heads/main' && steps.edition.outputs.edition_date != ''
+        run: bash scripts/scheduler/open-edition-pr.sh "$EDITION_DATE"
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EDITION_DATE: ${{ steps.edition.outputs.edition_date }}
+          GH_TOKEN: ${{ github.token }}

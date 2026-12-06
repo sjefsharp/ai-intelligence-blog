@@ -348,6 +348,9 @@ main() {
     fi
 
     if [[ ${overall_exit} -eq 0 ]]; then
+        if [[ "${effective_mode}" == "EXECUTE" && -n "${GITHUB_OUTPUT:-}" ]]; then
+            printf 'edition_date=%s\n' "${resolved_edition}" >> "${GITHUB_OUTPUT}"
+        fi
         log_info "=== Scheduler invocation completed successfully ==="
     else
         log_error "=== Scheduler invocation failed with exit code ${overall_exit} ==="

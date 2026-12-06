@@ -17,6 +17,14 @@ const date = "2026-12-06";
 const head = `ai/edition-${date}`;
 const edition = `editions/edition_${date}/index.md`;
 const script = resolve("scripts/scheduler/open-edition-pr.sh");
+const gitEnvironment = { ...process.env };
+for (const name of execFileSync("git", ["rev-parse", "--local-env-vars"], {
+	encoding: "utf8",
+})
+	.trim()
+	.split("\n")) {
+	delete gitEnvironment[name];
+}
 
 let directory: string;
 let remote: string;
@@ -28,6 +36,7 @@ function git(...args: string[]) {
 	return execFileSync("git", args, {
 		cwd: workspace,
 		encoding: "utf8",
+		env: gitEnvironment,
 	}).trim();
 }
 
@@ -36,7 +45,7 @@ function run(overrides: Record<string, string> = {}) {
 		cwd: workspace,
 		encoding: "utf8",
 		env: {
-			...process.env,
+			...gitEnvironment,
 			PATH: `${bin}:${process.env.PATH}`,
 			GITHUB_REF: "refs/heads/main",
 			GITHUB_REPOSITORY: "example/news",

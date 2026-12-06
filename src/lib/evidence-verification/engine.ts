@@ -235,7 +235,6 @@ function verifyTechnicalClaim(
 	const methods: VerificationMethod[] = [
 		"primary-source-inspection",
 		"source-document-review",
-		"api-documentation-check",
 	];
 	const isVendor = isVendorSource(input.sourceId, input.sourceUrl);
 
@@ -335,7 +334,7 @@ function verifyTechnicalClaim(
 		input.claimType,
 		maxEvidenceTier,
 		hasIndependentReplication,
-		true,
+		false,
 		hasReproductionArtifact,
 		isVendor,
 		isOrigReporting,
@@ -353,9 +352,9 @@ function verifyTechnicalClaim(
 	else if (classification === "INFERENCE") status = "unverified";
 	else if (classification === "SPECULATION") status = "unverified";
 
-	// Verification details for L1+
+	// Inspecting release notes is not a methodology or raw-data review.
 	const details: ClaimVerificationRecord["verificationDetails"] = {
-		methodologyChecked: true,
+		methodologyChecked: false,
 		hardwareSpecified: evidence.some(
 			(e) =>
 				e.extractedText.toLowerCase().includes("gpu") ||
@@ -374,7 +373,7 @@ function verifyTechnicalClaim(
 		warmupExcluded: false, // Would need deeper inspection
 		statisticalRigor: false,
 		confoundersAddressed: false,
-		rawDataAvailable: hasReproductionArtifact,
+		rawDataAvailable: false,
 		reproductionArtifact: hasReproductionArtifact
 			? evidence.find((e) =>
 					e.applicableMethods.includes("artifact-reproduction"),

@@ -1098,7 +1098,7 @@ describe("Full Claim Verification", () => {
 		expect(result.claim).toBe(input.claim);
 		expect(result.evidenceClassification).toBe("VERIFIED_FACT");
 		expect(result.verificationStatus).toBe("verified");
-		expect(result.verificationLevel).toBe("L1");
+		expect(result.verificationLevel).toBe("L0");
 		expect(result.confidence).toBeGreaterThan(0.8);
 		expect(result.productContext?.releaseMaturity).toBe("ga");
 		expect(result.productContext?.availability).toBe("general");
@@ -1313,6 +1313,25 @@ describe("Full Claim Verification", () => {
 // ============================================================================
 
 describe("Batch Verification", () => {
+	it("does not credit methodology review for a release announcement alone", async () => {
+		const result = await verifyClaim(
+			createMockInput({
+				claim: "Version 1.2.3 was announced",
+				claimType: "software-release",
+				supportingEvidence: [
+					createMockEvidence({
+						extractedText: "Version 1.2.3 release notes",
+					}),
+				],
+			}),
+		);
+		expect(result.verificationLevel).toBe("L0");
+		expect(result.verificationDetails?.methodologyChecked).toBe(false);
+		expect(result.verificationMethods).not.toContain(
+			"api-documentation-check",
+		);
+	});
+
 	it("rejects a workflow artifact path instead of iterating its characters", async () => {
 		await expect(
 			Reflect.apply(verifyClaims, undefined, [

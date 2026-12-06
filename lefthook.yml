@@ -38,6 +38,14 @@ pre-commit:
         fi
       stage_fixed: false
 
+    - name: dependency-audit
+      glob:
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+      run: pnpm audit --audit-level=low
+      stage_fixed: false
+
 # Validate commit message format
 commit-msg:
   jobs:

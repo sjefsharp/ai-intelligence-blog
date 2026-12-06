@@ -130,7 +130,9 @@ export function readDistinctCollectedItems(
 	}
 	return [...observations.values()].map(({ item, sourceIds }) => ({
 		...item,
-		sourceIds: [...sourceIds].sort(),
+		sourceIds: [...sourceIds].sort((left, right) =>
+			left.localeCompare(right, "en"),
+		),
 	}));
 }
 

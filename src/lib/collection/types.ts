@@ -102,13 +102,15 @@ export interface CollectedItem {
 	/** Discovery ring this item belongs to */
 	ring: DiscoveryRing;
 	/** Original publication timestamp from source */
-	publishedAt: string;
+	publishedAt?: string;
 	/** First supported public disclosure timestamp */
 	firstDisclosedAt?: string;
 	/** Underlying event date (if different from publication) */
 	eventDate?: string;
 	/** Last substantive update timestamp */
 	lastUpdatedAt?: string;
+	/** Source-reported modification; not proof of a substantive update. */
+	lastModifiedAt?: string;
 	/** Retrieval timestamp */
 	retrievedAt: string;
 	/** Source timezone for timestamp interpretation */

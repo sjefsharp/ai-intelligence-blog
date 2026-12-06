@@ -117,54 +117,16 @@ export function classifyNovelty(
 		additionalEvidence = [],
 	} = input;
 
-	// Determine edition date
-	let targetEditionDate: string;
-	try {
-		targetEditionDate =
-			editionDate ||
-			getEditionForTimestamp(proposedPublicationTimestamp) ||
-			"";
-	} catch {
-		// Invalid timestamp format
+	const publicationEditionDate = getEditionForTimestamp(
+		proposedPublicationTimestamp,
+	);
+	if (!publicationEditionDate) {
 		return {
 			classification: "TIME_UNVERIFIED",
-			editionDate: "",
+			editionDate: editionDate ?? "",
 			inWindow: false,
-			evidence: [
-				{
-					type: "source_publication_date",
-					reference: proposedPublicationTimestamp,
-					timestamp: proposedPublicationTimestamp,
-					description:
-						"Could not parse proposed publication timestamp",
-					confidence: 0,
-				},
-			],
-			reasoning: "Unable to parse proposed publication timestamp",
-			primaryPublicationTimestamp: proposedPublicationTimestamp,
-			isSubstantiveUpdate: false,
-			isNewlyRevealedFact: false,
-			confidence: 0,
-		};
-	}
-
-	if (!targetEditionDate) {
-		return {
-			classification: "TIME_UNVERIFIED",
-			editionDate: "",
-			inWindow: false,
-			evidence: [
-				{
-					type: "source_publication_date",
-					reference: proposedPublicationTimestamp,
-					timestamp: proposedPublicationTimestamp,
-					description:
-						"Could not determine edition date for proposed publication timestamp",
-					confidence: 0,
-				},
-			],
-			reasoning:
-				"Unable to determine edition date from proposed publication timestamp",
+			evidence: [],
+			reasoning: "No usable publication timestamp was available",
 			primaryPublicationTimestamp: proposedPublicationTimestamp,
 			isSubstantiveUpdate: false,
 			isNewlyRevealedFact: false,
@@ -173,6 +135,7 @@ export function classifyNovelty(
 	}
 
 	// Get the editorial window for this edition
+	const targetEditionDate = editionDate ?? publicationEditionDate;
 	const window = getEditorialWindow(targetEditionDate);
 	const inWindow = isInEditorialWindow(
 		proposedPublicationTimestamp,

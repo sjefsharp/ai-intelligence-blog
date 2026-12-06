@@ -301,11 +301,18 @@ export class RssAdapter implements SourceAdapter {
 			: 0;
 
 		for (const entry of feed.items || []) {
-			const publishedAt = this.extractEntryDate(entry);
-			if (!publishedAt) continue;
-
-			const publishedTime = new Date(publishedAt).getTime();
-			if (cutoffTime && publishedTime <= cutoffTime) continue;
+			const publishedAt = this.extractEntryDate(
+				entry.published,
+				entry.pubDate,
+				entry.publishedDate,
+			);
+			const lastModifiedAt = this.extractEntryDate(entry.updated);
+			const observedDate = publishedAt ?? lastModifiedAt;
+			if (
+				!observedDate ||
+				(cutoffTime && Date.parse(observedDate) <= cutoffTime)
+			)
+				continue;
 
 			const url = entry.link || entry.id || config.url;
 			const contentHash = this.generateEntryHash(entry, url);
@@ -315,10 +322,10 @@ export class RssAdapter implements SourceAdapter {
 				sourceId: config.sourceId,
 				ring: config.ringAffinity[0] || 1,
 				publishedAt,
-				firstDisclosedAt: publishedAt,
+				lastModifiedAt,
 				retrievedAt: new Date().toISOString(),
 				sourceTimezone: "UTC",
-				timestampConfidence: 0.9,
+				timestampConfidence: publishedAt ? 0.9 : undefined,
 				url,
 				title: entry.title || "Untitled",
 				summary: entry.summary || entry.contentSnippet || undefined,
@@ -342,17 +349,10 @@ export class RssAdapter implements SourceAdapter {
 		return items;
 	}
 
-	private extractEntryDate(entry: FeedEntry): string | null {
-		// Try various date fields in order of preference
-		const dateFields = [
-			entry.published,
-			entry.updated,
-			entry.pubDate,
-			entry.publishedDate,
-			entry.date,
-		];
-
-		for (const field of dateFields) {
+	private extractEntryDate(
+		...fields: (string | undefined)[]
+	): string | undefined {
+		for (const field of fields) {
 			if (field) {
 				const parsed = new Date(field);
 				if (!isNaN(parsed.getTime())) {
@@ -361,7 +361,7 @@ export class RssAdapter implements SourceAdapter {
 			}
 		}
 
-		return null;
+		return undefined;
 	}
 
 	private generateEntryHash(entry: FeedEntry, url: string): string {

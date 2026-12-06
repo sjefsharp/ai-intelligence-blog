@@ -86,7 +86,7 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-it("runs initialization and discovery through both coverage gates offline", async () => {
+it("classifies persisted discovery after both coverage gates offline", async () => {
 	await writeFile("data/research-taxonomy.yml", "domains: [{ id: testing }]");
 	await writeFile(
 		"data/sources.yml",
@@ -110,8 +110,19 @@ it("runs initialization and discovery through both coverage gates offline", asyn
 		const url = String(request);
 		if (!/^https:\/\/example\.test\/ring-[123]$/.test(url))
 			throw new Error(`Unexpected fetch ${url}`);
+		if (url.endsWith("ring-3")) {
+			return new Response(
+				`<feed xmlns="http://www.w3.org/2005/Atom"><title>Fixture</title>
+				<entry><title>At cutoff</title><link href="${url}/cutoff"/><published>2026-03-29T03:00:00Z</published></entry>
+				<entry><title>Edited during window</title><link href="${url}/edited"/><updated>2026-03-28T10:00:00Z</updated></entry>
+				</feed>`,
+				{ headers: { "content-type": "application/atom+xml" } },
+			);
+		}
+		const title = url.endsWith("ring-2") ? "Release recap" : "Release";
+		const publicationDate = "Sat, 28 Mar 2026 10:00:00 GMT";
 		return new Response(
-			`<rss version="2.0"><channel><title>Fixture</title><item><title>Release</title><link>${url}/release</link><pubDate>Sat, 28 Mar 2026 10:00:00 GMT</pubDate></item></channel></rss>`,
+			`<rss version="2.0"><channel><title>Fixture</title><item><title>${title}</title><link>${url}/release</link><pubDate>${publicationDate}</pubDate></item></channel></rss>`,
 			{
 				headers: { "content-type": "application/rss+xml" },
 			},
@@ -119,9 +130,10 @@ it("runs initialization and discovery through both coverage gates offline", asyn
 	});
 	vi.stubGlobal("fetch", fetchFeed);
 	const stages = ALL_STAGES.filter(
-		({ phase }) =>
+		({ phase, stageId }) =>
 			phase === "PHASE_A_EDITION_INIT" ||
-			phase === "PHASE_B_RESEARCH_DISCOVERY",
+			phase === "PHASE_B_RESEARCH_DISCOVERY" ||
+			stageId === "wfs_c01_temporal_eligibility",
 	);
 	await new WorkflowOrchestrator(
 		CliOptionsSchema.parse({
@@ -153,8 +165,61 @@ it("runs initialization and discovery through both coverage gates offline", asyn
 		"ring-1",
 		"ring-2",
 		"ring-3",
+		"ring-3",
 	]);
-});
+	expect(items.find(({ title }) => title === "Edited during window")).toEqual(
+		expect.objectContaining({ lastModifiedAt: "2026-03-28T10:00:00.000Z" }),
+	);
+	expect(
+		items.find(({ title }) => title === "Edited during window"),
+	).not.toHaveProperty("publishedAt");
+	const candidatePath = `data/candidates/${editionDate}.jsonl`;
+	expect(manifest.stages).toContainEqual(
+		expect.objectContaining({
+			stageId: "wfs_c01_temporal_eligibility",
+			outputArtifacts: expect.arrayContaining([
+				expect.objectContaining({
+					artifactId: "candidates",
+					path: candidatePath,
+				}),
+			]),
+		}),
+	);
+	const candidates = (await readFile(candidatePath, "utf8"))
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	expect(candidates).toEqual(
+		items.map((item, index) =>
+			expect.objectContaining({
+				id: expect.stringMatching(/^cand_[a-z0-9]{16}$/),
+				discoveryId: item.id,
+				sourceIds: [item.sourceId],
+				tier: 2,
+				temporalEligibility: expect.objectContaining({
+					status: [
+						"NEW_PASS",
+						"NEW_FAIL",
+						"TIME_UNVERIFIED",
+						"TIME_UNVERIFIED",
+					][index],
+					noveltyClassification: expect.objectContaining({
+						classification: index === 0 ? "NEW" : "TIME_UNVERIFIED",
+						editionDate,
+						evidence:
+							index === 3
+								? []
+								: expect.arrayContaining([
+										expect.objectContaining({
+											reference: item.url,
+										}),
+									]),
+					}),
+				}),
+			}),
+		),
+	);
+}, 25_000);
 
 it.each(["swapped ledger", "unobserved source"])(
 	"rejects consolidation with a %s",

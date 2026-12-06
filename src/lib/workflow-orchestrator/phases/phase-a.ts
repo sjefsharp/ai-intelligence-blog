@@ -9,6 +9,7 @@ import { EditionContextSchema } from "../schema.js";
 const validator = new Ajv({ formats: { "date-time": true, uri: true } });
 interface SourceRegistryEntry {
 	id: string;
+	tier: 1 | 2 | 3;
 	status: string;
 	criticality?: string;
 }

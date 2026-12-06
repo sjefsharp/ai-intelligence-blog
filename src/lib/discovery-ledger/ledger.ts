@@ -1418,9 +1418,13 @@ export class DiscoveryLedger {
 			references.push({
 				type: this.inferEvidenceType(result.sourceConfig.type),
 				locator: item.url,
-				description: `Item: ${item.title}`,
-				timestamp: item.publishedAt,
-				confidence: item.timestampConfidence || 0.9,
+				description: item.publishedAt
+					? `Item: ${item.title}`
+					: `Item: ${item.title} (retrieval timestamp; publication date unknown)`,
+				timestamp: item.publishedAt ?? item.retrievedAt,
+				confidence: item.publishedAt
+					? (item.timestampConfidence ?? 0.9)
+					: 0,
 			});
 		}
 

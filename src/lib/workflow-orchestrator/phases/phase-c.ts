@@ -23,6 +23,23 @@ const collectedItem = z.object({
 	rawMetadata: z.unknown().optional(),
 });
 
+const arxivObservation = z.looseObject({
+	id: z.string(),
+	sourceId: z.string(),
+	ring: z.literal([1, 2, 3]),
+	retrievedAt: z.iso.datetime({ offset: true }),
+	researchDomains: z.array(z.string()).optional(),
+	subdomainTags: z.array(z.string()).optional(),
+	rawMetadata: z.looseObject({ arxivId: z.string().regex(/v[1-9]\d*$/) }),
+});
+const collectionFields = new Set([
+	"sourceId",
+	"ring",
+	"retrievedAt",
+	"researchDomains",
+	"subdomainTags",
+]);
+
 const validator = new Ajv({ formats: { "date-time": true, uri: true } });
 validator.addSchema(factDossierSchema);
 export const validateCandidate = validator.compile(candidateNewsSchema);
@@ -41,27 +58,86 @@ function readCollectedItem(line: string, lineNumber: number) {
 	}
 }
 
-export function readDistinctCollectedItems(content: string) {
-	const observations = new Map<string, unknown>();
-	return content.split(/\r?\n/).flatMap((line, index) => {
-		if (!line.trim()) return [];
+function arxivPaperEvidence(raw: unknown, registry: SourceRegistry) {
+	const result = arxivObservation.safeParse(raw);
+	if (!result.success) return undefined;
+	const evidence = result.data;
+	const source = registry.get(evidence.sourceId);
+	if (
+		source?.type !== "arxiv" ||
+		source.status !== "active" ||
+		evidence.id !== `arxiv_${evidence.rawMetadata.arxivId}`
+	)
+		return undefined;
+
+	// Category queries can observe the same version. Compare all fields except
+	// collection provenance; the original rows remain in the discovery artifact.
+	return {
+		paper: Object.fromEntries(
+			Object.entries(evidence).filter(
+				([field]) => !collectionFields.has(field),
+			),
+		),
+		tier: source.tier,
+	};
+}
+
+export function readDistinctCollectedItems(
+	content: string,
+	registry: SourceRegistry,
+) {
+	const observations = new Map<
+		string,
+		ReturnType<typeof readCollectedItem> & { sourceIds: Set<string> }
+	>();
+	for (const [index, line] of content.split(/\r?\n/).entries()) {
+		if (!line.trim()) continue;
 		const lineNumber = index + 1;
 		const { raw, item } = readCollectedItem(line, lineNumber);
-		if (observations.has(item.id)) {
-			if (!isDeepStrictEqual(observations.get(item.id), raw)) {
-				throw new Error(
-					`Conflicting discovery ID ${item.id} at line ${lineNumber}`,
-				);
-			}
-			return [];
+		const previous = observations.get(item.id);
+		if (!previous) {
+			observations.set(item.id, {
+				raw,
+				item,
+				sourceIds: new Set([item.sourceId]),
+			});
+			continue;
 		}
-		observations.set(item.id, raw);
-		return [item];
-	});
+		if (isDeepStrictEqual(previous.raw, raw)) continue;
+		const currentEvidence = arxivPaperEvidence(raw, registry);
+		const previousEvidence = arxivPaperEvidence(previous.raw, registry);
+		if (
+			!currentEvidence ||
+			!previousEvidence ||
+			!isDeepStrictEqual(previousEvidence.paper, currentEvidence.paper)
+		) {
+			throw new Error(
+				`Conflicting discovery ID ${item.id} at line ${lineNumber}`,
+			);
+		}
+		previous.sourceIds.add(item.sourceId);
+		if (
+			currentEvidence.tier < previousEvidence.tier ||
+			(currentEvidence.tier === previousEvidence.tier &&
+				item.sourceId < previous.item.sourceId)
+		) {
+			observations.set(item.id, {
+				raw,
+				item,
+				sourceIds: previous.sourceIds,
+			});
+		}
+	}
+	return [...observations.values()].map(({ item, sourceIds }) => ({
+		...item,
+		sourceIds: [...sourceIds].sort((left, right) =>
+			left.localeCompare(right, "en"),
+		),
+	}));
 }
 
 function classifyCandidate(
-	item: z.infer<typeof collectedItem>,
+	item: ReturnType<typeof readDistinctCollectedItems>[number],
 	context: { edition: EditionContext; registry: SourceRegistry },
 ) {
 	const { edition, registry } = context;
@@ -85,7 +161,7 @@ function classifyCandidate(
 		discoveryId: item.id,
 		title: item.title.slice(0, 200),
 		summary: (item.summary ?? "").slice(0, 500),
-		sourceIds: [item.sourceId],
+		sourceIds: item.sourceIds,
 		proposedType: "daily-brief",
 		tier,
 		triageDate: edition.windowResolvedAt,
@@ -124,8 +200,9 @@ export async function classifyTemporalEligibility(input: {
 		readFile(input["consolidated-discovery"], "utf8"),
 		loadSourceRegistry(input["source-registry"]),
 	]);
-	const candidates = readDistinctCollectedItems(content).map((item) =>
-		JSON.stringify(classifyCandidate(item, { edition, registry })),
+	const candidates = readDistinctCollectedItems(content, registry).map(
+		(item) =>
+			JSON.stringify(classifyCandidate(item, { edition, registry })),
 	);
 	const path = `data/candidates/${edition.editionDate}.jsonl`;
 	await fencedWrite(async () => {

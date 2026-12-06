@@ -19,11 +19,13 @@ const collectedItem = z.object({
 	summary: z.string().optional(),
 	publishedAt: z.string().optional(),
 	firstDisclosedAt: z.string().optional(),
+	retrievedAt: z.string().optional(),
+	rawMetadata: z.unknown().optional(),
 });
 
 const validator = new Ajv({ formats: { "date-time": true, uri: true } });
 validator.addSchema(factDossierSchema);
-const validateCandidate = validator.compile(candidateNewsSchema);
+export const validateCandidate = validator.compile(candidateNewsSchema);
 
 type SourceRegistry = Awaited<ReturnType<typeof loadSourceRegistry>>;
 
@@ -39,7 +41,7 @@ function readCollectedItem(line: string, lineNumber: number) {
 	}
 }
 
-function readDistinctCollectedItems(content: string) {
+export function readDistinctCollectedItems(content: string) {
 	const observations = new Map<string, unknown>();
 	return content.split(/\r?\n/).flatMap((line, index) => {
 		if (!line.trim()) return [];

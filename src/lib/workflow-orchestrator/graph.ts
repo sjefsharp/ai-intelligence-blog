@@ -925,10 +925,12 @@ const C02_CLAIM_VERIFICATION: StageDefinitionInput = {
 	stageId: stageId("c02_claim_verification"),
 	name: "Evidence Verification & Claim Classification",
 	description:
-		"Verify material claims against supporting evidence; classify evidence (VERIFIED_FACT, VENDOR_CLAIM, RESEARCH_FINDING, etc.); detect counterevidence; achieve L1+ verification for selected claims",
+		"Verify candidate claims against collected evidence. The offline adapter currently supports structured GitHub release evidence only.",
 	phase: "PHASE_C_EVIDENCE_PREP",
 	dependencies: [
 		{ stageId: stageId("c01_temporal_eligibility"), required: true },
+		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
+		{ stageId: stageId("a02_load_registries"), required: true },
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -936,10 +938,15 @@ const C02_CLAIM_VERIFICATION: StageDefinitionInput = {
 				artifactId: "candidates",
 				path: "data/candidates/{edition}.jsonl",
 			},
+			{
+				artifactId: "consolidated-discovery",
+				path: "data/discovered/{edition}.jsonl",
+			},
+			artifactRef("SOURCE_REGISTRY"),
 		],
 		optionalArtifacts: [],
 		configurationRefs: ["verification-levels", "claim-types"],
-		environmentVars: ["OPENROUTER_API_KEY"],
+		environmentVars: [],
 	},
 	outputContract: {
 		producedArtifacts: [
@@ -951,25 +958,18 @@ const C02_CLAIM_VERIFICATION: StageDefinitionInput = {
 				required: true,
 			},
 		],
-		sideEffects: ["WRITE_LOCAL", "INFERENCE_CALL", "NETWORK_FETCH"],
+		sideEffects: ["WRITE_LOCAL"],
 		modifiesState: true,
 		emitsEvents: ["CLAIMS_VERIFIED"],
 	},
-	inputSchema: "CandidateNewsItem[]",
-	outputSchema: "ClaimVerificationRecord[]",
-	sideEffects: ["WRITE_LOCAL", "INFERENCE_CALL", "NETWORK_FETCH"],
+	inputSchema:
+		"CandidateNewsItem JSONL + CollectedItem JSONL + SourceRegistry",
+	outputSchema: "Claim verification batch",
+	sideEffects: ["WRITE_LOCAL"],
 	retryPolicy: DEFAULT_RETRY,
 	executionBudget: { ...LONG_BUDGET, timeoutMs: 1200000 }, // 20 minutes
 	checkpointPolicy: DEFAULT_CHECKPOINT,
-	inferenceRequirements: {
-		required: true,
-		providers: ["openrouter-primary"],
-		estimatedRequests: 100,
-		estimatedTokens: 300000,
-		deterministic: true,
-		structuredOutput: true,
-		fallbackAllowed: true,
-	},
+	inferenceRequirements: { required: false },
 	failureBehavior: "BLOCK_DOWNSTREAM",
 	recoverable: true,
 	validationResponsibility: "SELF",
@@ -977,10 +977,10 @@ const C02_CLAIM_VERIFICATION: StageDefinitionInput = {
 		"validate_verification_levels",
 		"validate_claim_traceability",
 	],
-	modulePath: "../evidence-verification/index.js",
-	entryPoint: "verifyClaims",
+	modulePath: "./phases/claim-verification.js",
+	entryPoint: "verifyCandidateClaims",
 	version: "1.0.0",
-	tags: ["verification", "evidence", "claims", "L1+"],
+	tags: ["verification", "evidence", "claims"],
 };
 
 const C03_BUILD_FACT_DOSSIER: StageDefinitionInput = {

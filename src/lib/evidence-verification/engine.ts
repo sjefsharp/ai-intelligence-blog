@@ -235,7 +235,6 @@ function verifyTechnicalClaim(
 	const methods: VerificationMethod[] = [
 		"primary-source-inspection",
 		"source-document-review",
-		"api-documentation-check",
 	];
 	const isVendor = isVendorSource(input.sourceId, input.sourceUrl);
 
@@ -335,7 +334,7 @@ function verifyTechnicalClaim(
 		input.claimType,
 		maxEvidenceTier,
 		hasIndependentReplication,
-		true,
+		false,
 		hasReproductionArtifact,
 		isVendor,
 		isOrigReporting,
@@ -353,9 +352,9 @@ function verifyTechnicalClaim(
 	else if (classification === "INFERENCE") status = "unverified";
 	else if (classification === "SPECULATION") status = "unverified";
 
-	// Verification details for L1+
+	// Inspecting release notes is not a methodology or raw-data review.
 	const details: ClaimVerificationRecord["verificationDetails"] = {
-		methodologyChecked: true,
+		methodologyChecked: false,
 		hardwareSpecified: evidence.some(
 			(e) =>
 				e.extractedText.toLowerCase().includes("gpu") ||
@@ -374,7 +373,7 @@ function verifyTechnicalClaim(
 		warmupExcluded: false, // Would need deeper inspection
 		statisticalRigor: false,
 		confoundersAddressed: false,
-		rawDataAvailable: hasReproductionArtifact,
+		rawDataAvailable: false,
 		reproductionArtifact: hasReproductionArtifact
 			? evidence.find((e) =>
 					e.applicableMethods.includes("artifact-reproduction"),
@@ -1899,6 +1898,7 @@ export async function verifyClaim(
 ): Promise<ClaimVerificationRecord> {
 	const startTime = Date.now();
 	const verifiedAt = new Date().toISOString();
+	const retrievalTimestamp = input.retrievedAt ?? verifiedAt;
 
 	// Build evidence references with IDs and retrieval metadata
 	const supportingEvidence: EvidenceReference[] =
@@ -1906,7 +1906,7 @@ export async function verifyClaim(
 			...e,
 			id: generateId("ev"),
 			retrievalMetadata: {
-				retrievedAt: new Date().toISOString(),
+				retrievedAt: retrievalTimestamp,
 				retrievalMethod: "automated-collection",
 				contentHash: `sha256:${crypto.createHash("sha256").update(e.extractedText).digest("hex")}`,
 			},
@@ -2171,7 +2171,6 @@ export async function verifyClaim(
 	const substantiveUpdateTimestamp = primaryEvidence.find(
 		(e) => e.timestampType === "substantive-update",
 	)?.timestamp;
-	const retrievalTimestamp = new Date().toISOString();
 	const indexingTimestamp = new Date().toISOString();
 
 	// Determine timezone precision
@@ -2262,24 +2261,24 @@ export async function verifyClaim(
 
 /** Batch verify multiple claims */
 export async function verifyClaims(
-	input:
-		| {
-				editionDate: string;
-				editionContext?: Record<string, unknown>;
-				cliOptions?: Record<string, unknown>;
-				llmClient?: unknown;
-				candidates?: unknown[];
-				items?: unknown[];
-		  }
-		| unknown[],
+	inputs: readonly ClaimVerificationInput[],
 ): Promise<ClaimVerificationRecord[]> {
-	// Handle both array input (direct) and object input (from workflow engine)
-	const items = Array.isArray(input)
-		? input
-		: input.candidates || input["candidates"] || input.items || [];
+	// The dynamic workflow boundary can call this function without TypeScript.
+	if (!Array.isArray(inputs)) {
+		throw new TypeError(
+			"Claim verification requires an array of claim inputs, not an artifact path",
+		);
+	}
+	for (const [index, input] of inputs.entries()) {
+		if (!Array.isArray(input?.supportingEvidence)) {
+			throw new TypeError(
+				`Claim input at index ${index} requires a supportingEvidence array`,
+			);
+		}
+	}
 	const results: ClaimVerificationRecord[] = [];
-	for (const inputItem of items) {
-		results.push(await verifyClaim(inputItem as ClaimVerificationInput));
+	for (const input of inputs) {
+		results.push(await verifyClaim(input));
 	}
 	return results;
 }

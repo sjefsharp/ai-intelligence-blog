@@ -1098,7 +1098,7 @@ describe("Full Claim Verification", () => {
 		expect(result.claim).toBe(input.claim);
 		expect(result.evidenceClassification).toBe("VERIFIED_FACT");
 		expect(result.verificationStatus).toBe("verified");
-		expect(result.verificationLevel).toBe("L1");
+		expect(result.verificationLevel).toBe("L0");
 		expect(result.confidence).toBeGreaterThan(0.8);
 		expect(result.productContext?.releaseMaturity).toBe("ga");
 		expect(result.productContext?.availability).toBe("general");
@@ -1313,6 +1313,48 @@ describe("Full Claim Verification", () => {
 // ============================================================================
 
 describe("Batch Verification", () => {
+	it("does not credit methodology review for a release announcement alone", async () => {
+		const result = await verifyClaim(
+			createMockInput({
+				claim: "Version 1.2.3 was announced",
+				claimType: "software-release",
+				supportingEvidence: [
+					createMockEvidence({
+						extractedText: "Version 1.2.3 release notes",
+					}),
+				],
+			}),
+		);
+		expect(result.verificationLevel).toBe("L0");
+		expect(result.verificationDetails?.methodologyChecked).toBe(false);
+		expect(result.verificationMethods).not.toContain(
+			"api-documentation-check",
+		);
+	});
+
+	it("rejects a workflow artifact path instead of iterating its characters", async () => {
+		await expect(
+			Reflect.apply(verifyClaims, undefined, [
+				{
+					editionDate: "2026-03-29",
+					candidates: "data/candidates/2026-03-29.jsonl",
+				},
+			]),
+		).rejects.toThrow(
+			"Claim verification requires an array of claim inputs, not an artifact path",
+		);
+	});
+
+	it("rejects candidate records that have not been prepared as claim inputs", async () => {
+		await expect(
+			Reflect.apply(verifyClaims, undefined, [
+				[{ id: "cand_1234567890123456", title: "Release notes" }],
+			]),
+		).rejects.toThrow(
+			"Claim input at index 0 requires a supportingEvidence array",
+		);
+	});
+
 	it("verifies multiple claims", async () => {
 		const inputs = [
 			createMockInput({

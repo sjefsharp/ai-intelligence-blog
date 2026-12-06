@@ -24,7 +24,7 @@ interface GitHubRelease {
 	draft: boolean;
 	prerelease: boolean;
 	created_at: string;
-	published_at: string;
+	published_at: string | null;
 	author: { login: string };
 	html_url: string;
 	assets: { name: string; url: string }[];
@@ -287,8 +287,8 @@ export class GitHubAdapter implements SourceAdapter {
 				if (releases.length === 0) break;
 
 				for (const release of releases) {
-					const publishedAt =
-						release.published_at || release.created_at;
+					if (release.draft || !release.published_at) continue;
+					const publishedAt = release.published_at;
 					const publishedTime = new Date(publishedAt).getTime();
 
 					if (cutoffTime && publishedTime <= cutoffTime) {

@@ -447,6 +447,8 @@ export interface ClaimVerificationInput {
 	sourcePublisher?: string;
 	publicationTimestamp: string;
 	firstDisclosureTimestamp?: string;
+	/** When the source was actually retrieved, if known by the caller. */
+	retrievedAt?: string;
 	supportingEvidence: Omit<EvidenceReference, "id" | "retrievalMetadata">[];
 	productContext?: ClaimVerificationRecord["productContext"];
 	technicalContext?: ClaimVerificationRecord["technicalContext"];

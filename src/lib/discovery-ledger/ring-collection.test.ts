@@ -86,140 +86,230 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-it("classifies persisted discovery after both coverage gates offline", async () => {
-	await writeFile("data/research-taxonomy.yml", "domains: [{ id: testing }]");
-	await writeFile(
-		"data/sources.yml",
-		JSON.stringify({
-			sources: [1, 2, 3].map((ring) => ({
-				id: `ring-${ring}`,
-				status: "active",
-				type: "rss",
-				url: `https://example.test/ring-${ring}`,
-				ringAffinity: [ring],
-				tier: 2,
-				lang: "en",
-				tags: ["testing"],
-				addedDate: "2026-03-01T00:00:00Z",
-				lastVerified: "2026-03-01T00:00:00Z",
-				criticality: ring === 1 ? "mandatory" : "standard",
-			})),
-		}),
-	);
-	const fetchFeed = vi.fn(async (request: RequestInfo | URL) => {
-		const url = String(request);
-		if (!/^https:\/\/example\.test\/ring-[123]$/.test(url))
-			throw new Error(`Unexpected fetch ${url}`);
-		if (url.endsWith("ring-3")) {
-			return new Response(
-				`<feed xmlns="http://www.w3.org/2005/Atom"><title>Fixture</title>
+it.each(["structured release", "unsupported signal"])(
+	"handles %s evidence after both coverage gates offline",
+	async (scenario) => {
+		await writeFile(
+			"data/research-taxonomy.yml",
+			"domains: [{ id: testing }]",
+		);
+		await writeFile(
+			"data/sources.yml",
+			JSON.stringify({
+				sources: [1, 2, 3].map((ring) => ({
+					id: `ring-${ring}`,
+					status: "active",
+					type: ring === 1 ? "github" : "rss",
+					repo: ring === 1 ? "example/tool" : undefined,
+					url:
+						ring === 1
+							? "https://github.com/example/tool/releases.atom"
+							: `https://example.test/ring-${ring}`,
+					ringAffinity: [ring],
+					tier: 2,
+					lang: "en",
+					tags: ["testing"],
+					addedDate: "2026-03-01T00:00:00Z",
+					lastVerified: "2026-03-01T00:00:00Z",
+					criticality: ring === 1 ? "mandatory" : "standard",
+				})),
+			}),
+		);
+		const fetchFeed = vi.fn(async (request: RequestInfo | URL) => {
+			const url = String(request);
+			if (
+				url.startsWith(
+					"https://api.github.com/repos/example/tool/releases?",
+				)
+			) {
+				const release = {
+					id: 42,
+					tag_name: "v1.2.3",
+					name: "Tool release",
+					body: "Vendor benchmark: twice as fast.",
+					draft: false,
+					prerelease: false,
+					created_at: "2026-03-28T09:00:00Z",
+					published_at: "2026-03-28T10:00:00Z",
+					html_url:
+						"https://github.com/example/tool/releases/tag/v1.2.3",
+					author: { login: "example" },
+					assets: [],
+				};
+				return Response.json([
+					release,
+					{ ...release, id: 43, draft: true, published_at: null },
+				]);
+			}
+			if (
+				url.startsWith(
+					"https://api.github.com/repos/example/tool/commits?",
+				)
+			)
+				return Response.json([]);
+			if (!/^https:\/\/example\.test\/ring-[123]$/.test(url))
+				throw new Error(`Unexpected fetch ${url}`);
+			if (url.endsWith("ring-3")) {
+				return new Response(
+					`<feed xmlns="http://www.w3.org/2005/Atom"><title>Fixture</title>
 				<entry><title>At cutoff</title><link href="${url}/cutoff"/><published>2026-03-29T03:00:00Z</published></entry>
 				<entry><title>Edited during window</title><link href="${url}/edited"/><updated>2026-03-28T10:00:00Z</updated></entry>
 				</feed>`,
-				{ headers: { "content-type": "application/atom+xml" } },
+					{ headers: { "content-type": "application/atom+xml" } },
+				);
+			}
+			const title =
+				scenario === "unsupported signal"
+					? "New research finding"
+					: "Release recap";
+			const publicationDate = "Sat, 28 Mar 2026 10:00:00 GMT";
+			return new Response(
+				`<rss version="2.0"><channel><title>Fixture</title><item><title>${title}</title><link>${url}/release</link><pubDate>${publicationDate}</pubDate></item></channel></rss>`,
+				{
+					headers: { "content-type": "application/rss+xml" },
+				},
+			);
+		});
+		vi.stubGlobal("fetch", fetchFeed);
+		const stages = ALL_STAGES.filter(
+			({ phase, stageId }) =>
+				phase === "PHASE_A_EDITION_INIT" ||
+				phase === "PHASE_B_RESEARCH_DISCOVERY" ||
+				stageId === "wfs_c01_temporal_eligibility" ||
+				stageId === "wfs_c02_claim_verification",
+		);
+		const run = new WorkflowOrchestrator(
+			CliOptionsSchema.parse({
+				mode: "EXECUTE",
+				outputDir: "manifests",
+				onlyStages: stages.map(({ stageId }) => stageId),
+			}),
+		).run(editionDate);
+		if (scenario === "unsupported signal") {
+			await expect(run).rejects.toThrow(
+				"No supported structured release evidence for candidate",
+			);
+			await expect(
+				readdir(`data/evidence-verification/${editionDate}`),
+			).rejects.toMatchObject({ code: "ENOENT" });
+			return;
+		}
+		await run;
+		expect(fetchFeed).toHaveBeenCalledTimes(4);
+		const filenames = (await readdir("manifests")).filter((name) =>
+			name.endsWith(".json"),
+		);
+		expect(filenames).toHaveLength(1);
+		const manifest = JSON.parse(
+			await readFile(join("manifests", filenames[0]), "utf8"),
+		);
+		for (const { stageId } of stages) {
+			expect(manifest.stages).toContainEqual(
+				expect.objectContaining({ stageId, state: "SUCCEEDED" }),
 			);
 		}
-		const title = url.endsWith("ring-2") ? "Release recap" : "Release";
-		const publicationDate = "Sat, 28 Mar 2026 10:00:00 GMT";
-		return new Response(
-			`<rss version="2.0"><channel><title>Fixture</title><item><title>${title}</title><link>${url}/release</link><pubDate>${publicationDate}</pubDate></item></channel></rss>`,
-			{
-				headers: { "content-type": "application/rss+xml" },
-			},
-		);
-	});
-	vi.stubGlobal("fetch", fetchFeed);
-	const stages = ALL_STAGES.filter(
-		({ phase, stageId }) =>
-			phase === "PHASE_A_EDITION_INIT" ||
-			phase === "PHASE_B_RESEARCH_DISCOVERY" ||
-			stageId === "wfs_c01_temporal_eligibility",
-	);
-	await new WorkflowOrchestrator(
-		CliOptionsSchema.parse({
-			mode: "EXECUTE",
-			outputDir: "manifests",
-			onlyStages: stages.map(({ stageId }) => stageId),
-		}),
-	).run(editionDate);
-	expect(fetchFeed).toHaveBeenCalledTimes(3);
-	const filenames = (await readdir("manifests")).filter((name) =>
-		name.endsWith(".json"),
-	);
-	expect(filenames).toHaveLength(1);
-	const manifest = JSON.parse(
-		await readFile(join("manifests", filenames[0]), "utf8"),
-	);
-	for (const { stageId } of stages) {
-		expect(manifest.stages).toContainEqual(
-			expect.objectContaining({ stageId, state: "SUCCEEDED" }),
-		);
-	}
-	const items = (
-		await readFile(`data/discovered/${editionDate}.jsonl`, "utf8")
-	)
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line));
-	expect(items.map(({ sourceId }) => sourceId)).toEqual([
-		"ring-1",
-		"ring-2",
-		"ring-3",
-		"ring-3",
-	]);
-	expect(items.find(({ title }) => title === "Edited during window")).toEqual(
-		expect.objectContaining({ lastModifiedAt: "2026-03-28T10:00:00.000Z" }),
-	);
-	expect(
-		items.find(({ title }) => title === "Edited during window"),
-	).not.toHaveProperty("publishedAt");
-	const candidatePath = `data/candidates/${editionDate}.jsonl`;
-	expect(manifest.stages).toContainEqual(
-		expect.objectContaining({
-			stageId: "wfs_c01_temporal_eligibility",
-			outputArtifacts: expect.arrayContaining([
-				expect.objectContaining({
-					artifactId: "candidates",
-					path: candidatePath,
-				}),
-			]),
-		}),
-	);
-	const candidates = (await readFile(candidatePath, "utf8"))
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line));
-	expect(candidates).toEqual(
-		items.map((item, index) =>
+		const items = (
+			await readFile(`data/discovered/${editionDate}.jsonl`, "utf8")
+		)
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(items.map(({ sourceId }) => sourceId)).toEqual([
+			"ring-1",
+			"ring-2",
+			"ring-3",
+			"ring-3",
+		]);
+		expect(
+			items.find(({ title }) => title === "Edited during window"),
+		).toEqual(
 			expect.objectContaining({
-				id: expect.stringMatching(/^cand_[a-z0-9]{16}$/),
-				discoveryId: item.id,
-				sourceIds: [item.sourceId],
-				tier: 2,
-				temporalEligibility: expect.objectContaining({
-					status: [
-						"NEW_PASS",
-						"NEW_FAIL",
-						"TIME_UNVERIFIED",
-						"TIME_UNVERIFIED",
-					][index],
-					noveltyClassification: expect.objectContaining({
-						classification: index === 0 ? "NEW" : "TIME_UNVERIFIED",
-						editionDate,
-						evidence:
-							index === 3
-								? []
-								: expect.arrayContaining([
-										expect.objectContaining({
-											reference: item.url,
-										}),
-									]),
+				lastModifiedAt: "2026-03-28T10:00:00.000Z",
+			}),
+		);
+		expect(
+			items.find(({ title }) => title === "Edited during window"),
+		).not.toHaveProperty("publishedAt");
+		const candidatePath = `data/candidates/${editionDate}.jsonl`;
+		expect(manifest.stages).toContainEqual(
+			expect.objectContaining({
+				stageId: "wfs_c01_temporal_eligibility",
+				outputArtifacts: expect.arrayContaining([
+					expect.objectContaining({
+						artifactId: "candidates",
+						path: candidatePath,
+					}),
+				]),
+			}),
+		);
+		const candidates = (await readFile(candidatePath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(candidates).toEqual(
+			items.map((item, index) =>
+				expect.objectContaining({
+					id: expect.stringMatching(/^cand_[a-z0-9]{16}$/),
+					discoveryId: item.id,
+					sourceIds: [item.sourceId],
+					tier: 2,
+					temporalEligibility: expect.objectContaining({
+						status: [
+							"NEW_PASS",
+							"NEW_FAIL",
+							"TIME_UNVERIFIED",
+							"TIME_UNVERIFIED",
+						][index],
+						noveltyClassification: expect.objectContaining({
+							classification:
+								index === 0 ? "NEW" : "TIME_UNVERIFIED",
+							editionDate,
+							evidence:
+								index === 3
+									? []
+									: expect.arrayContaining([
+											expect.objectContaining({
+												reference: item.url,
+											}),
+										]),
+						}),
 					}),
 				}),
+			),
+		);
+		const verification = manifest.stages.find(
+			({ stageId }: { stageId: string }) =>
+				stageId === "wfs_c02_claim_verification",
+		);
+		const artifact = verification.outputArtifacts.find(
+			({ artifactId }: { artifactId: string }) =>
+				artifactId === "verified-claims",
+		);
+		const batch = JSON.parse(await readFile(artifact.path, "utf8"));
+		expect(batch.editionDate).toBe(editionDate);
+		expect(batch.records).toEqual([
+			expect.objectContaining({
+				candidateId: candidates[0].id,
+				claim: "example/tool published GitHub release v1.2.3.",
+				verificationLevel: "L0",
+				supportingEvidence: [
+					expect.objectContaining({
+						sourceId: "ring-1",
+						url: items[0].url,
+						locator:
+							"GitHub Releases API: tag_name, draft, published_at",
+						extractedText: expect.stringContaining("v1.2.3"),
+						retrievalMetadata: expect.objectContaining({
+							retrievedAt: items[0].retrievedAt,
+						}),
+					}),
+				],
 			}),
-		),
-	);
-}, 25_000);
+		]);
+		expect(JSON.stringify(batch.records)).not.toContain("twice as fast");
+	},
+	25_000,
+);
 
 it.each(["swapped ledger", "unobserved source"])(
 	"rejects consolidation with a %s",

@@ -1898,6 +1898,7 @@ export async function verifyClaim(
 ): Promise<ClaimVerificationRecord> {
 	const startTime = Date.now();
 	const verifiedAt = new Date().toISOString();
+	const retrievalTimestamp = input.retrievedAt ?? verifiedAt;
 
 	// Build evidence references with IDs and retrieval metadata
 	const supportingEvidence: EvidenceReference[] =
@@ -1905,7 +1906,7 @@ export async function verifyClaim(
 			...e,
 			id: generateId("ev"),
 			retrievalMetadata: {
-				retrievedAt: new Date().toISOString(),
+				retrievedAt: retrievalTimestamp,
 				retrievalMethod: "automated-collection",
 				contentHash: `sha256:${crypto.createHash("sha256").update(e.extractedText).digest("hex")}`,
 			},
@@ -2170,7 +2171,6 @@ export async function verifyClaim(
 	const substantiveUpdateTimestamp = primaryEvidence.find(
 		(e) => e.timestampType === "substantive-update",
 	)?.timestamp;
-	const retrievalTimestamp = new Date().toISOString();
 	const indexingTimestamp = new Date().toISOString();
 
 	// Determine timezone precision

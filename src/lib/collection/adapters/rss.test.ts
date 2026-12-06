@@ -137,9 +137,12 @@ describe("RssAdapter", () => {
 					});
 				try {
 					const result = await adapter.retrieve({
-						...source,
+						url: source.url,
+						ringAffinity: source.ringAffinity,
 						sourceId,
 						type: "rss",
+						researchDomains: [],
+						subdomainTags: [],
 					});
 					expect(result.status).toBe("CHECKED_FOUND");
 					expect(result.items).toMatchObject([

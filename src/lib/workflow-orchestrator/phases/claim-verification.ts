@@ -3,6 +3,16 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { Ajv } from "ajv";
 import { z } from "astro/zod";
 import verificationSchema from "../../../../data/schemas/evidence-verification.json" with { type: "json" };
+import {
+	copilotReleaseDateLocator,
+	copilotReleaseFeed,
+	copilotReleaseId,
+	copilotReleaseMetadata,
+	copilotReleaseRepo,
+	copilotReleaseSourceId,
+	copilotReleaseUrl,
+	isCopilotAtomId,
+} from "../../collection/adapters/copilot-release-web.js";
 import { verifyClaims } from "../../evidence-verification/engine.js";
 import type { ClaimVerificationInput } from "../../evidence-verification/types.js";
 import { EditionContextSchema } from "../schema.js";
@@ -78,14 +88,28 @@ function prepareReleaseClaim(
 	}
 	const metadata = releaseMetadata.safeParse(item.rawMetadata);
 	const releaseUrl = new URL(item.url);
+	const web = copilotReleaseMetadata.safeParse(item.rawMetadata);
+	const isCopilot = item.sourceId === copilotReleaseSourceId;
+	const isPublicRelease =
+		isCopilot &&
+		web.success &&
+		source.repo === copilotReleaseRepo &&
+		source.url === copilotReleaseFeed &&
+		item.url === copilotReleaseUrl(web.data.tagName) &&
+		isCopilotAtomId(web.data.atomId, web.data.tagName) &&
+		item.id === copilotReleaseId(web.data.atomId) &&
+		web.data.publicationEvidence.url === item.url &&
+		web.data.publicationEvidence.datetime === item.publishedAt;
 	if (
 		source.type !== "github" ||
 		!source.repo ||
-		!/^github_release_\d+$/.test(item.id) ||
 		!metadata.success ||
-		releaseUrl.origin !== "https://github.com" ||
-		decodeURIComponent(releaseUrl.pathname) !==
-			`/${source.repo}/releases/tag/${metadata.data.tagName}`
+		(isCopilot
+			? !isPublicRelease
+			: !/^github_release_\d+$/.test(item.id) ||
+				releaseUrl.origin !== "https://github.com" ||
+				decodeURIComponent(releaseUrl.pathname) !==
+					`/${source.repo}/releases/tag/${metadata.data.tagName}`)
 	) {
 		throw new Error(
 			`No supported structured release evidence for candidate ${candidate.id}`,
@@ -108,12 +132,21 @@ function prepareReleaseClaim(
 				sourceId: item.sourceId,
 				classification: "VERIFIED_FACT",
 				url: item.url,
-				locator: "GitHub Releases API: tag_name, draft, published_at",
-				extractedText: JSON.stringify({
-					tag_name: tagName,
-					draft: false,
-					published_at: publicationTimestamp,
-				}),
+				locator: isPublicRelease
+					? copilotReleaseDateLocator
+					: "GitHub Releases API: tag_name, draft, published_at",
+				extractedText: JSON.stringify(
+					isPublicRelease
+						? {
+								tag: tagName,
+								datetime: web.data.publicationEvidence.datetime,
+							}
+						: {
+								tag_name: tagName,
+								draft: false,
+								published_at: publicationTimestamp,
+							},
+				),
 				timestamp: publicationTimestamp,
 				timestampType: "original-publication",
 				confidence: 1,

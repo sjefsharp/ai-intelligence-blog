@@ -374,28 +374,70 @@ describe("GitHubAdapter", () => {
 			expect(result.items[0].title).toBe("New Release");
 		});
 
-		it("handles rate limiting with retryable error", async () => {
-			const mockResponse = {
-				ok: false,
-				status: 403,
-				statusText: "Forbidden",
-				headers: new Headers({
-					"x-ratelimit-remaining": "0",
-					"x-ratelimit-reset": "1234567890",
-				}),
-			};
-			global.fetch = vi.fn().mockResolvedValue(mockResponse);
+		it("logs safe REST diagnostics for failed releases and commits", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			global.fetch = vi
+				.fn()
+				.mockResolvedValueOnce(
+					new Response("untrusted response body", {
+						status: 403,
+						headers: { "x-ratelimit-remaining": "0" },
+					}),
+				)
+				.mockResolvedValueOnce(
+					new Response(null, {
+						status: 429,
+						headers: {
+							"x-ratelimit-remaining": "untrusted header",
+							"retry-after": "60",
+						},
+					}),
+				);
 
-			const config = {
-				type: "github",
-				url: "https://github.com/owner/repo",
-				repo: "owner/repo",
-				sourceId: "test",
-			} as unknown as SourceConfig;
-			const result = await adapter.retrieve(config);
-
-			expect(result.status).toBe("ERROR");
-			expect(result.errors[0].retryable).toBe(true);
+			try {
+				const result = await adapter.retrieve({
+					type: "github",
+					url: "https://github.com/owner/repo/releases.atom",
+					repo: "owner/repo",
+					sourceId: "rest-diagnostic-fixture",
+					ringAffinity: [1],
+					researchDomains: [],
+					subdomainTags: [],
+				});
+				expect(result.status).toBe("ERROR");
+				expect(result.errors).toMatchObject([
+					{ code: "RELEASES_FETCH_FAILED", retryable: true },
+					{ code: "COMMITS_FETCH_FAILED" },
+				]);
+				const prefix = "[github] REST request failed ";
+				const diagnostics = warn.mock.calls.map(([message]) => {
+					expect(message).toMatch(/^\[github\] REST request failed /);
+					return JSON.parse(message.slice(prefix.length));
+				});
+				const shared = {
+					sourceId: "rest-diagnostic-fixture",
+					page: "1",
+					authorizationHeaderPresent: true,
+				};
+				expect(diagnostics).toEqual([
+					{
+						...shared,
+						operation: "releases",
+						status: 403,
+						rateLimitRemaining: "0",
+						retryAfterSeconds: null,
+					},
+					{
+						...shared,
+						operation: "commits",
+						status: 429,
+						rateLimitRemaining: null,
+						retryAfterSeconds: "60",
+					},
+				]);
+			} finally {
+				warn.mockRestore();
+			}
 		});
 	});
 });

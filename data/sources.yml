@@ -1006,7 +1006,7 @@ sources:
     addedDate: "2025-11-10T06:00:00Z"
     lastVerified: "2025-11-10T06:00:00Z"
     status: active
-    notes: "Official GitHub Copilot CLI releases via GitHub Atom feed. Covers agent capabilities, experimental features, sandbox/MCP integration, /index commands, session management. High-frequency releases (~weekly). Verified working 2025-11-10 via GitHub releases.atom endpoint."
+    notes: "The official Atom feed lists recent GitHub Copilot CLI releases, including previews. The collector reads each linked release page for GitHub's publication timestamp. Atom updated is stored separately and does not determine edition eligibility."
 
   # --- GitHub Copilot in VS Code (Mandatory Monitoring) ---
   - id: github-copilot-vscode

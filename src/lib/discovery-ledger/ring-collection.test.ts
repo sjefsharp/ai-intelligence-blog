@@ -86,24 +86,33 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-it.each(["structured release", "unsupported signal"])(
+const copilotRepo = "github/copilot-cli";
+const copilotFeed = `https://github.com/${copilotRepo}/releases.atom`;
+const copilotTag = `https://github.com/${copilotRepo}/releases/tag/v1.2.3`;
+
+it.each(["structured release", "public release", "unsupported signal"])(
 	"handles %s evidence after both coverage gates offline",
 	async (scenario) => {
 		await writeFile(
 			"data/research-taxonomy.yml",
 			"domains: [{ id: testing }]",
 		);
+		const publicRelease = scenario === "public release";
+		const sourceId = publicRelease
+			? "github-copilot-cli-releases"
+			: "ring-1";
+		const repo = publicRelease ? copilotRepo : "example/tool";
 		await writeFile(
 			"data/sources.yml",
 			JSON.stringify({
 				sources: [1, 2, 3].map((ring) => ({
-					id: `ring-${ring}`,
+					id: ring === 1 ? sourceId : `ring-${ring}`,
 					status: "active",
 					type: ring === 1 ? "github" : "rss",
-					repo: ring === 1 ? "example/tool" : undefined,
+					repo: ring === 1 ? repo : undefined,
 					url:
 						ring === 1
-							? "https://github.com/example/tool/releases.atom"
+							? `https://github.com/${repo}/releases.atom`
 							: `https://example.test/ring-${ring}`,
 					ringAffinity: [ring],
 					tier: 2,
@@ -117,6 +126,29 @@ it.each(["structured release", "unsupported signal"])(
 		);
 		const fetchFeed = vi.fn(async (request: RequestInfo | URL) => {
 			const url = String(request);
+			if (publicRelease && url === copilotFeed) {
+				return new Response(
+					`<feed xmlns="http://www.w3.org/2005/Atom">
+					<id>tag:github.com,2008:https://github.com/${copilotRepo}/releases</id>
+					<title>Release notes from copilot-cli</title>
+					<entry><id>tag:github.com,2008:Repository/585860664/v1.2.3</id>
+					<updated>2026-03-29T04:30:00Z</updated>
+					<link rel="alternate" type="text/html" href="${copilotTag}" />
+					<title>Tool release</title><content type="html">&lt;p&gt;Vendor benchmark: twice as fast.&lt;/p&gt;</content>
+					<author><name>fixture[bot]</name></author></entry></feed>`,
+					{ headers: { "content-type": "application/atom+xml" } },
+				);
+			}
+			if (publicRelease && url === copilotTag) {
+				return new Response(
+					`<!DOCTYPE html><html><head><meta property="og:url" content="/${copilotRepo}/releases/tag/v1.2.3" /></head><body><main>
+					<a href="/apps/fixture">fixture</a> released this
+					<relative-time class="no-wrap" prefix="" datetime="2026-03-28T10:00:00Z">28 Mar</relative-time>
+					<a href="/${copilotRepo}/tree/v1.2.3">v1.2.3</a>
+					<div data-test-selector="body-content">Release notes</div></main></body></html>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}
 			if (
 				url.startsWith(
 					"https://api.github.com/repos/example/tool/releases?",
@@ -196,6 +228,18 @@ it.each(["structured release", "unsupported signal"])(
 		}
 		await run;
 		expect(fetchFeed).toHaveBeenCalledTimes(4);
+		if (publicRelease) {
+			expect(
+				fetchFeed.mock.calls.map(([url]) => String(url)).sort(),
+			).toEqual(
+				[
+					copilotFeed,
+					copilotTag,
+					"https://example.test/ring-2",
+					"https://example.test/ring-3",
+				].sort(),
+			);
+		}
 		const filenames = (await readdir("manifests")).filter((name) =>
 			name.endsWith(".json"),
 		);
@@ -215,11 +259,26 @@ it.each(["structured release", "unsupported signal"])(
 			.split("\n")
 			.map((line) => JSON.parse(line));
 		expect(items.map(({ sourceId }) => sourceId)).toEqual([
-			"ring-1",
+			sourceId,
 			"ring-2",
 			"ring-3",
 			"ring-3",
 		]);
+		if (publicRelease) {
+			expect(items[0]).toMatchObject({
+				id: expect.stringMatching(/^github_web_release_[a-f0-9]{64}$/),
+				url: copilotTag,
+				publishedAt: "2026-03-28T10:00:00Z",
+				lastModifiedAt: "2026-03-29T04:30:00Z",
+				authors: ["fixture[bot]"],
+				rawMetadata: {
+					tagName: "v1.2.3",
+					draft: false,
+					prerelease: false,
+					atomId: "tag:github.com,2008:Repository/585860664/v1.2.3",
+				},
+			});
+		}
 		expect(
 			items.find(({ title }) => title === "Edited during window"),
 		).toEqual(
@@ -290,14 +349,15 @@ it.each(["structured release", "unsupported signal"])(
 		expect(batch.records).toEqual([
 			expect.objectContaining({
 				candidateId: candidates[0].id,
-				claim: "example/tool published GitHub release v1.2.3.",
+				claim: `${repo} published GitHub release v1.2.3.`,
 				verificationLevel: "L0",
 				supportingEvidence: [
 					expect.objectContaining({
-						sourceId: "ring-1",
+						sourceId,
 						url: items[0].url,
-						locator:
-							"GitHub Releases API: tag_name, draft, published_at",
+						locator: publicRelease
+							? 'GitHub release page: "released this" relative-time[datetime]'
+							: "GitHub Releases API: tag_name, draft, published_at",
 						extractedText: expect.stringContaining("v1.2.3"),
 						retrievalMetadata: expect.objectContaining({
 							retrievedAt: items[0].retrievedAt,

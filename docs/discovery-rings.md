@@ -41,6 +41,8 @@ The three rings operate in parallel, each with distinct source types, verificati
 
 ### Ring 1 Discovery Pipeline (Automated per §11.2)
 
+The mandatory GitHub Copilot CLI source uses the public `releases.atom` feed to find release tags. For each tag, the collector reads the `datetime` attached to GitHub's “released this” text on the release page. Atom `updated`, tag dates, and asset dates do not establish publication. The collector makes no GitHub REST requests for this source. If a release date cannot be verified or the full ten-entry feed does not extend before the edition window, the source check fails.
+
 ```mermaid
 flowchart LR
     RSS[RSS/Atom Feeds\n(Tier 1/2 OPML)] --> PARSE[Parse & Normalize]

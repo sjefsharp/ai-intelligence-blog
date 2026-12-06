@@ -12,6 +12,7 @@ interface SourceRegistryEntry {
 	tier: 1 | 2 | 3;
 	status: string;
 	type: string;
+	url: string;
 	repo?: string;
 	criticality?: string;
 }

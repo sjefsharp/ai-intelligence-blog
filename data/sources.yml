@@ -1014,7 +1014,7 @@ sources:
     ringAffinity: [1]
     tier: 2
     type: rss
-    url: https://github.blog/changelog/feed/
+    url: https://blog.github.com/changelog/feed/
     tags:
       [
         copilot,
@@ -1037,7 +1037,7 @@ sources:
     ringAffinity: [1]
     tier: 2
     type: rss
-    url: https://github.blog/changelog/feed/
+    url: https://blog.github.com/changelog/feed/
     tags:
       [
         copilot,

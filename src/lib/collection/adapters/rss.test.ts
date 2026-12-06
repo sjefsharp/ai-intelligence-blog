@@ -2,7 +2,9 @@
  * RSS Adapter Tests
  */
 
+import { readFile } from "node:fs/promises";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { parse } from "yaml";
 import { RssAdapter } from "./rss.js";
 import type { SourceConfig, RetrievalCheckpoint } from "../types.js";
 
@@ -106,6 +108,49 @@ describe("RssAdapter", () => {
 	});
 
 	describe("retrieve", () => {
+		it.each(["github-copilot-vscode", "github-copilot-coding-agent"])(
+			"collects the mandatory %s changelog without following redirects",
+			async (sourceId) => {
+				const registry = parse(
+					await readFile("data/sources.yml", "utf8"),
+				) as {
+					sources: { id: string; url: string; ringAffinity: [1] }[];
+				};
+				const source = registry.sources.find(
+					({ id }) => id === sourceId,
+				);
+				if (!source) throw new Error(`Missing source: ${sourceId}`);
+				const canonicalUrl = "https://blog.github.com/changelog/feed/";
+				const xml = `<rss><channel><item><title>Release</title><link>${canonicalUrl}</link><pubDate>Sat, 05 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>`;
+				const fetchFeed = vi
+					.spyOn(globalThis, "fetch")
+					.mockImplementation(async (url) => {
+						if (url !== canonicalUrl) {
+							return new Response(null, {
+								status: 301,
+								headers: { location: canonicalUrl },
+							});
+						}
+						return new Response(xml, {
+							headers: { "content-type": "application/rss+xml" },
+						});
+					});
+				try {
+					const result = await adapter.retrieve({
+						...source,
+						sourceId,
+						type: "rss",
+					});
+					expect(result.status).toBe("CHECKED_FOUND");
+					expect(result.items).toMatchObject([
+						{ sourceId, title: "Release" },
+					]);
+				} finally {
+					fetchFeed.mockRestore();
+				}
+			},
+		);
+
 		it("returns CHECKED_NONE for 304 Not Modified", async () => {
 			const mockResponse = {
 				ok: true,

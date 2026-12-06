@@ -11,7 +11,7 @@ Read this when changing sources, dates, evidence, publication, acceptance, or in
 
 ## Inference and cost
 
-The blog's inference model and the model running the coding agent are separate. Read the [shared inference client](../../src/lib/free-llm-client.ts), its callers, and relevant workflow configuration before making a claim about runtime behavior. The shared client's default provider list contains only OpenRouter with `nvidia/nemotron-3-ultra-550b-a55b:free`. Older guidance listed Groq and other fallbacks; that list does not describe the shared client's defaults or authorize adding providers. Do not infer the Hermes session model from repository settings.
+The blog's inference model and the model running the coding agent are separate. Read the [shared inference client](../../src/lib/free-llm-client.ts), its callers, and the workflow configuration before describing runtime behavior. The shared client defaults to OpenRouter with `nvidia/nemotron-3-ultra-550b-a55b:free`. Do not infer the Hermes session model from repository settings.
 
 - Use the existing client and configured free routes. No paid inference, unconfigured endpoints, key sharing, training, fine-tuning, or data export. Do not add providers, fallbacks, endpoints, infrastructure, or cost without approval.
 - Preserve the zero-cost budget, request and token limits, bounded retries with backoff and jitter, cache and checkpoint semantics, deterministic request options for structured work, and validation without inference calls. Check the code for exact limits, algorithms, and retryable statuses. Stop cleanly when configured free routes are exhausted.

@@ -215,13 +215,12 @@ The omission review executed 12 alternative discovery strategies:
 
 ### 5.2 External Integrations Required
 
-| Integration                        | Required | Mode                    | Budget               | Fallback       |
-| ---------------------------------- | -------- | ----------------------- | -------------------- | -------------- |
-| OpenRouter API (Nemotron)          | Optional | DRY_RUN only            | 50 req / 100k tokens | Groq free tier |
-| Groq API (Llama/Mixtral/Gemma)     | Optional | DRY_RUN only            | 30 req / 6k tokens   | OpenRouter alt |
-| Network fetch (RSS, GitHub, arXiv) | **No**   | DRY_RUN uses fixtures   | N/A                  | N/A            |
-| Browser automation (Playwright)    | **No**   | Not used in rehearsal   | N/A                  | N/A            |
-| Astro build                        | Optional | Local verification only | N/A                  | N/A            |
+| Integration                        | Required | Mode                    | Budget               | Fallback |
+| ---------------------------------- | -------- | ----------------------- | -------------------- | -------- |
+| OpenRouter API (Nemotron)          | Optional | DRY_RUN only            | 50 req / 100k tokens | None     |
+| Network fetch (RSS, GitHub, arXiv) | **No**   | DRY_RUN uses fixtures   | N/A                  | N/A      |
+| Browser automation (Playwright)    | **No**   | Not used in rehearsal   | N/A                  | N/A      |
+| Astro build                        | Optional | Local verification only | N/A                  | N/A      |
 
 **Critical:** No live network fetches will occur during rehearsal. All discovery stages use `--demo` fixtures or the existing synthetic candidate data.
 
@@ -241,13 +240,7 @@ DEFAULT_BUDGET: {
 
 ### 6.2 Provider Priority (Free Tier Only)
 
-1. **OpenRouter Primary:** `nvidia/nemotron-3-ultra-550b-a55b:free` (20 req/min, 50k tokens/min)
-2. **OpenRouter Fallback 1:** `nvidia/nemotron-3.5-lightning:free` (20 req/min, 50k tokens/min)
-3. **Groq Primary:** `llama-3.3-70b-versatile` (30 req/min, 6k tokens/min)
-4. **Groq Fallback 1:** `llama-3.1-8b-instant` (30 req/min, 6k tokens/min)
-5. **Groq Fallback 2:** `mixtral-8x7b-32768` (30 req/min, 6k tokens/min)
-6. **Groq Fallback 3:** `gemma2-9b-it` (30 req/min, 6k tokens/min)
-7. **OpenRouter Alt:** `nvidia/nemotron-3.5-lightning:free` (alternative)
+The shared client defaults to OpenRouter's `nvidia/nemotron-3-ultra-550b-a55b:free` without a fallback. See [inference and cost](agent-guidance/editorial-runtime.md#inference-and-cost).
 
 ### 6.3 Rehearsal Budget Allocation
 
@@ -434,7 +427,7 @@ This is **correct behavior** — the rehearsal exposes that the historical evide
 - [ ] **Historical Comparison Available:** 7-day window has ≥1 AVAILABLE edition
 - [ ] **Workflow Graph Valid:** `validateWorkflowGraph()` returns valid (40 stages, 8 phases)
 - [ ] **Schema Compatibility:** All Zod schemas generate valid JSON Schema
-- [ ] **Provider Configuration:** OpenRouter/Groq config valid (API keys optional for DRY_RUN)
+- [ ] **Provider Configuration:** OpenRouter config valid (API key optional for DRY_RUN)
 - [ ] **Free-Only Restriction:** `maxCostUsd: 0` enforced in `FreeLLMClient`
 - [ ] **Resource Budget:** Budget within local capacity (CPU, memory, disk)
 - [ ] **Workspace Isolation:** Rehearsal directories created, writable, isolated

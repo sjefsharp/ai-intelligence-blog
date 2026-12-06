@@ -2262,24 +2262,24 @@ export async function verifyClaim(
 
 /** Batch verify multiple claims */
 export async function verifyClaims(
-	input:
-		| {
-				editionDate: string;
-				editionContext?: Record<string, unknown>;
-				cliOptions?: Record<string, unknown>;
-				llmClient?: unknown;
-				candidates?: unknown[];
-				items?: unknown[];
-		  }
-		| unknown[],
+	inputs: readonly ClaimVerificationInput[],
 ): Promise<ClaimVerificationRecord[]> {
-	// Handle both array input (direct) and object input (from workflow engine)
-	const items = Array.isArray(input)
-		? input
-		: input.candidates || input["candidates"] || input.items || [];
+	// The dynamic workflow boundary can call this function without TypeScript.
+	if (!Array.isArray(inputs)) {
+		throw new TypeError(
+			"Claim verification requires an array of claim inputs, not an artifact path",
+		);
+	}
+	for (const [index, input] of inputs.entries()) {
+		if (!Array.isArray(input?.supportingEvidence)) {
+			throw new TypeError(
+				`Claim input at index ${index} requires a supportingEvidence array`,
+			);
+		}
+	}
 	const results: ClaimVerificationRecord[] = [];
-	for (const inputItem of items) {
-		results.push(await verifyClaim(inputItem as ClaimVerificationInput));
+	for (const input of inputs) {
+		results.push(await verifyClaim(input));
 	}
 	return results;
 }

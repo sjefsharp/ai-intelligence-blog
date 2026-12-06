@@ -66,6 +66,11 @@ updates:
     labels:
       - "dependencies"
       - "github-actions"
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
 
   # Docker (if used)
   # - package-ecosystem: "docker"

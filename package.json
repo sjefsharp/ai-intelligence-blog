@@ -57,7 +57,7 @@
     "@astrojs/check": "0.9.12",
     "@axe-core/playwright": "^4.14.0",
     "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
+    "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^10.0.1",
     "@gitmoji/commit-types": "^1.1.5",
     "@gitmoji/parser-opts": "^1.4.0",

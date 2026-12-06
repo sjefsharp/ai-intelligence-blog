@@ -138,7 +138,7 @@ export async function verifyCandidateClaims(input: {
 		loadSourceRegistry(input["source-registry"]),
 	]);
 	const discovery = new Map(
-		readDistinctCollectedItems(discoveryContent).map((item) => [
+		readDistinctCollectedItems(discoveryContent, registry).map((item) => [
 			item.id,
 			item,
 		]),

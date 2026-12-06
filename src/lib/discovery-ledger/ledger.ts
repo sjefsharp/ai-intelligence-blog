@@ -1817,7 +1817,6 @@ export class DiscoveryLedger {
 			all.includes("supabase") ||
 			all.includes("weaviate") ||
 			all.includes("pinecone") ||
-			all.includes("groq") ||
 			all.includes("dagster") ||
 			all.includes("ollama") ||
 			all.includes("perplexity") ||
@@ -1841,7 +1840,6 @@ export class DiscoveryLedger {
 			all.includes("nvidia") ||
 			all.includes("amd") ||
 			all.includes("intel") ||
-			all.includes("groq") ||
 			all.includes("cerebras") ||
 			all.includes("tenstorrent")
 		) {
@@ -1941,7 +1939,6 @@ export class DiscoveryLedger {
 		if (url.includes("supabase.com")) return "Supabase";
 		if (url.includes("weaviate.io")) return "Weaviate";
 		if (url.includes("pinecone.io")) return "Pinecone";
-		if (url.includes("groq.com")) return "Groq";
 		if (url.includes("dagster.io")) return "Dagster";
 		if (url.includes("cursor.com")) return "Cursor";
 		if (url.includes("windsurf.com")) return "Windsurf/Codeium";

@@ -509,8 +509,8 @@ domains:
           en: "AI Hardware, Accelerators & Infrastructure"
           nl: "AI Hardware, Accelerators & Infrastructuur"
         description:
-          en: "GPUs (NVIDIA, AMD, Intel), TPUs, custom ASICs (Groq LPU, Cerebras, Tenstorrent, Etched), interconnects (NVLink, InfiniBand, UALink), sovereign AI infrastructure, neoclouds"
-          nl: "GPUs (NVIDIA, AMD, Intel), TPUs, custom ASICs (Groq LPU, Cerebras, Tenstorrent, Etched), interconnects (NVLink, InfiniBand, UALink), soevereine AI infrastructuur, neoclouds"
+          en: "GPUs (NVIDIA, AMD, Intel), TPUs, custom ASICs (Cerebras, Tenstorrent, Etched), interconnects (NVLink, InfiniBand, UALink), sovereign AI infrastructure, neoclouds"
+          nl: "GPUs (NVIDIA, AMD, Intel), TPUs, custom ASICs (Cerebras, Tenstorrent, Etched), interconnects (NVLink, InfiniBand, UALink), soevereine AI infrastructuur, neoclouds"
         stable_id: "DOM-02-SD04"
         canonical_terms:
           en:
@@ -548,7 +548,7 @@ domains:
           - "cloud-infrastructure-blogs"
         discovery_methods:
           - "NVIDIA, AMD, Intel, Google TPU blogs"
-          - "Groq, Cerebras, Tenstorrent, Etched, Sambanova blogs"
+          - "Cerebras, Tenstorrent, Etched, Sambanova blogs"
           - "MLPerf results (mlcommons/results)"
           - "Cloud provider infrastructure blogs"
           - "Hot Chips, ISSCC, ISCA proceedings"

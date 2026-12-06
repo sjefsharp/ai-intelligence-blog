@@ -55,7 +55,6 @@ jobs:
         env:
           EXECUTION_MODE: ${{ github.event_name == 'schedule' && 'EXECUTE' || inputs.mode }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
 
       - name: Open edition pull request
         if: success() && github.ref == 'refs/heads/main' && steps.edition.outputs.edition_date != ''

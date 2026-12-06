@@ -873,17 +873,6 @@ sources:
     status: active
     notes: "Pinecone blog page (no native RSS). Verified accessible 2025-11-09. pinecone.io/rss/ returns validator page, not RSS. Monitored via Olshansk generated feed (feed_pinecone.xml, Selenium-based). Vector DB, serverless, RAG patterns. Access limitation: no native RSS; requires Selenium-generated feed."
 
-  - id: groq-blog
-    tier: 3
-    type: blog
-    url: https://groq.com/blog/
-    tags: [lp-inference, hardware, speed, api, compound-ai, neocloud]
-    lang: en
-    addedDate: "2025-11-10T06:00:00Z"
-    lastVerified: "2025-11-09T06:00:00Z"
-    status: active
-    notes: "Groq blog page (no native RSS). Verified accessible 2025-11-09. Monitored via Olshansk generated feed (feed_groq.xml) or third-party (rss.traeai.com/feed/groqBlog, api.bestblogs.dev/feed/groqBlog). LPU inference engine, speed benchmarks. Access limitation: no native RSS; requires generated feed."
-
   # --- AI Infrastructure & Emerging Cloud Providers ---
   - id: dagster-blog
     tier: 3

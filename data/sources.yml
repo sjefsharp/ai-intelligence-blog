@@ -299,7 +299,7 @@ sources:
 
   - id: openai-news
     tier: 2
-    type: blog
+    type: rss
     url: https://openai.com/news/rss.xml
     tags: [models, product, policy, safety, research]
     lang: en
@@ -310,7 +310,7 @@ sources:
 
   - id: deepmind-blog
     tier: 2
-    type: blog
+    type: rss
     url: https://deepmind.google/blog/rss.xml
     tags: [ml, research, gemini, safety, science, agents]
     lang: en
@@ -321,7 +321,7 @@ sources:
 
   - id: google-ai-blog
     tier: 2
-    type: blog
+    type: rss
     url: https://blog.google/innovation-and-ai/technology/ai/rss/
     tags: [ml, research, gemini, infrastructure, products]
     lang: en
@@ -332,7 +332,7 @@ sources:
 
   - id: microsoft-research-blog
     tier: 2
-    type: blog
+    type: rss
     url: https://www.microsoft.com/en-us/research/blog/feed/
     tags: [ml, research, systems, ai, copilot, verification]
     lang: en
@@ -343,7 +343,7 @@ sources:
 
   - id: nvidia-blog
     tier: 2
-    type: blog
+    type: rss
     url: https://blogs.nvidia.com/feed/
     tags: [gpu, ai-infrastructure, hardware, cuda, robotics, sovereign-ai]
     lang: en
@@ -354,7 +354,7 @@ sources:
 
   - id: nvidia-developer-blog
     tier: 2
-    type: blog
+    type: rss
     url: https://developer.nvidia.com/blog/feed/
     tags: [cuda, gpu-programming, ai-frameworks, performance, tutorials]
     lang: en
@@ -365,7 +365,7 @@ sources:
 
   - id: meta-engineering-blog
     tier: 2
-    type: blog
+    type: rss
     url: https://engineering.fb.com/category/ai-research/feed/
     tags: [ml, infrastructure, systems, open-source, pytorch]
     lang: en
@@ -454,7 +454,7 @@ sources:
 
   - id: mckinsey-insights
     tier: 2
-    type: blog
+    type: rss
     url: https://www.mckinsey.com/insights/rss
     tags:
       [
@@ -474,7 +474,7 @@ sources:
 
   - id: forrester-blogs
     tier: 2
-    type: blog
+    type: rss
     url: https://go.forrester.com/blogs/feed/
     tags:
       [
@@ -512,7 +512,7 @@ sources:
 
   - id: mit-technology-review-ai
     tier: 2
-    type: blog
+    type: rss
     url: https://www.technologyreview.com/topic/artificial-intelligence/feed
     tags: [ai-policy, governance, ethics, industry-analysis, emerging-tech]
     lang: en
@@ -524,7 +524,7 @@ sources:
   # --- Academic & Nonprofit Research Institutions ---
   - id: allen-institute-ai
     tier: 2
-    type: blog
+    type: rss
     url: https://allenai.org/rss.xml
     tags: [ml, research, open-source, olmo, datasets, benchmarks]
     lang: en
@@ -535,7 +535,7 @@ sources:
 
   - id: mila-quebec-ai
     tier: 2
-    type: blog
+    type: rss
     url: https://mila.quebec/en/rss.xml
     tags: [ml, research, academic, open-source, scientific-ml]
     lang: en

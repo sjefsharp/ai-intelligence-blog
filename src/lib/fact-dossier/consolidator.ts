@@ -134,8 +134,28 @@ export interface ConsolidationContext {
 
 /** All inputs required to consolidate one candidate. */
 export interface CandidateConsolidationInput {
-	candidate: CandidateNewsItem;
-	discovery?: DiscoveredItem;
+	candidate: Pick<
+		CandidateNewsItem,
+		"id" | "discoveryId" | "title" | "summary" | "tier" | "sourceIds"
+	> &
+		Partial<
+			Pick<CandidateNewsItem, "researchDomains" | "subdomainTags">
+		> & {
+			ringClassificationDistribution?: Partial<
+				CandidateNewsItem["ringClassificationDistribution"]
+			>;
+		};
+	discovery?: Pick<
+		DiscoveredItem,
+		| "id"
+		| "sourceId"
+		| "url"
+		| "discoveredAt"
+		| "publishedAt"
+		| "firstDisclosedAt"
+		| "eventDate"
+		| "lastUpdatedAt"
+	>;
 	claims: ClaimVerificationRecord[];
 	sourceRecords?: SourceMonitoringRecord[];
 	previousCoverage?: PreviousCoverageReference[];
@@ -782,7 +802,7 @@ function buildSourceAccessibility(
 const HISTORICAL_LOOKBACK_DAYS = 7;
 
 function derivePreviousCoverage(
-	candidate: CandidateNewsItem,
+	candidate: CandidateConsolidationInput["candidate"],
 	context: ConsolidationContext,
 ): PreviousCoverageReference[] {
 	const result: PreviousCoverageReference[] = [];
@@ -895,26 +915,30 @@ function collectUncertainty(
 // Entity derivation
 // ============================================================================
 
-function deriveFactualHeadline(candidate: CandidateNewsItem): string {
+function deriveFactualHeadline(
+	candidate: CandidateConsolidationInput["candidate"],
+): string {
 	return candidate.title.trim().replace(/\s+/g, " ");
 }
 
 function deriveExactStatement(
-	candidate: CandidateNewsItem,
+	candidate: CandidateConsolidationInput["candidate"],
 	claims: ConsolidatedClaim[],
 ): string {
 	const summary = candidate.summary.trim().replace(/\s+/g, " ");
-	if (claims.length === 0) return summary;
+	if (claims.length === 0) return summary || deriveFactualHeadline(candidate);
 	const primary = claims.toSorted(
 		(a, b) =>
 			(VERIFICATION_LEVEL_ORDER[b.verificationLevel] ?? 0) -
 			(VERIFICATION_LEVEL_ORDER[a.verificationLevel] ?? 0),
 	)[0];
-	return `${summary} Material change: ${primary.claimStatement}`;
+	return summary
+		? `${summary} Material change: ${primary.claimStatement}`
+		: primary.claimStatement;
 }
 
 function deriveDiscoveryRings(
-	candidate: CandidateNewsItem,
+	candidate: CandidateConsolidationInput["candidate"],
 	context: ConsolidationContext,
 ): DiscoveryRing[] {
 	const distribution = candidate.ringClassificationDistribution ?? {};
@@ -1069,6 +1093,9 @@ export function buildCanonicalCandidate(
 	const editorialReadiness = computeEditorialReadinessIndicators(core, {
 		editionCandidates: editionCandidates as CanonicalCandidate[],
 		editionDate: context.editionDate,
+		sourceIndex: undefined,
+		orgIndex: undefined,
+		techIndex: undefined,
 	});
 	return { ...core, editorialReadiness };
 }
@@ -1339,12 +1366,45 @@ export function buildDossier(
 		status: "running",
 		startedAt,
 	});
+	// Build indexes once for efficient overlap detection
+	const sourceIndex = new Map<string, Set<string>>();
+	const orgIndex = new Map<string, Set<string>>();
+	const techIndex = new Map<string, Set<string>>();
+	for (const core of cores) {
+		for (const s of core.sources) {
+			let set = sourceIndex.get(s.sourceId);
+			if (!set) {
+				set = new Set();
+				sourceIndex.set(s.sourceId, set);
+			}
+			set.add(core.candidateId);
+		}
+		for (const org of core.organizations) {
+			let set = orgIndex.get(org);
+			if (!set) {
+				set = new Set();
+				orgIndex.set(org, set);
+			}
+			set.add(core.candidateId);
+		}
+		for (const tech of core.technologies) {
+			let set = techIndex.get(tech);
+			if (!set) {
+				set = new Set();
+				techIndex.set(tech, set);
+			}
+			set.add(core.candidateId);
+		}
+	}
 	const candidates: CanonicalCandidate[] = cores
 		.map((core) => ({
 			...core,
 			editorialReadiness: computeEditorialReadinessIndicators(core, {
 				editionCandidates: cores,
 				editionDate,
+				sourceIndex,
+				orgIndex,
+				techIndex,
 			}),
 		}))
 		.sort((a, b) => a.candidateId.localeCompare(b.candidateId));

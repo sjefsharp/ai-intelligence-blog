@@ -15,6 +15,7 @@
  * - Historical manifests are never modified by this stage.
  */
 
+import { randomUUID } from "node:crypto";
 import { promises as fs } from "fs";
 import path from "path";
 
@@ -76,6 +77,30 @@ export function computeManifestContentHash(
 /** Derive the stable manifest identifier from the selection content. */
 export function deriveManifestId(contentHash: string): string {
 	return `${EDITORIAL_SELECTION_ID_PREFIX}${contentHash.replace(/^sha256:/, "").slice(0, 16)}`;
+}
+
+export async function persistResolvedManifest(
+	directory: string,
+	manifest: EditorialSelectionManifest,
+	bytes: string,
+): Promise<string> {
+	const destination = path.join(
+		directory,
+		`${manifest.editionDate}_resolved_${manifest.manifestId}.json`,
+	);
+	return fencedWrite(async () => {
+		const temporary = `${destination}.${randomUUID()}.tmp`;
+		await fs.writeFile(temporary, bytes, { encoding: "utf8", flag: "wx" });
+		try {
+			await fs.rename(temporary, destination);
+		} finally {
+			await fs.rm(temporary, { force: true });
+		}
+		if ((await fs.readFile(destination, "utf8")) !== bytes) {
+			throw new Error(`Readback verification failed for ${destination}`);
+		}
+		return destination;
+	});
 }
 
 export class EditorialSelectionStore {

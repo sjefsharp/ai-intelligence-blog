@@ -41,7 +41,7 @@ jobs:
           SITE_BASE: /ai-intelligence-blog/
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Disable Jekyll
         run: touch ./dist/.nojekyll

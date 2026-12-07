@@ -1029,11 +1029,22 @@ export class WorkflowOrchestrator {
 			this.cliOptions.mode === "EXECUTE" ||
 			this.cliOptions.mode === "RESUME"
 		) {
+			const requiredIds = new Set(
+				stageDef.outputContract.producedArtifacts
+					.filter((artifact) => artifact.required)
+					.map((artifact) => artifact.artifactId),
+			);
 			for (const artifact of result.outputArtifacts || []) {
-				if (artifact.path && !artifact.path.startsWith("memory://")) {
-					const hash = await computeArtifactHash(artifact.path);
-					if (hash) outputHashes[artifact.artifactId] = hash;
+				if (artifact.path?.startsWith("memory://")) continue;
+				const hash = artifact.path
+					? await computeArtifactHash(artifact.path)
+					: null;
+				if (!hash && requiredIds.has(artifact.artifactId)) {
+					throw new Error(
+						`Output validation failed for ${artifact.artifactId}: artifact could not be hashed`,
+					);
 				}
+				if (hash) outputHashes[artifact.artifactId] = hash;
 			}
 		}
 
@@ -1219,16 +1230,7 @@ export class WorkflowOrchestrator {
 			}
 		}
 
-		// Validate schemas if specified
-		if (stageDef.outputSchema && result.outputArtifacts) {
-			// Schema validation would go here
-			validationResults.push({
-				rule: `output_schema_${stageDef.outputSchema}`,
-				passed: true,
-				details: "Schema validation placeholder",
-			});
-		}
-
+		// Schema names in the graph are documentation, not executed checks.
 		return validationResults;
 	}
 

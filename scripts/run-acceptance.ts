@@ -45,6 +45,17 @@ import {
 	finalizeDecision,
 } from "../src/lib/publication-acceptance/report-generator.js";
 import { loadKnowledgeContinuityEvidence } from "../src/lib/publication-acceptance/knowledge-continuity-evidence.js";
+import { loadHistoricalEvidence } from "../src/lib/publication-acceptance/historical-evidence.js";
+import {
+	loadAcceptanceCandidate,
+	loadOmissionCoverage,
+	readVerifiedStageOutput,
+} from "../src/lib/publication-acceptance/workflow-evidence.js";
+import { ListeningQualityEvaluationReportSchema } from "../src/lib/listening-quality-evaluation/schema.js";
+import {
+	AcceptanceReportSchema,
+	AcceptanceDecisionSchema,
+} from "../src/lib/publication-acceptance/schema.js";
 import { resolveAcceptanceDataRoot } from "../src/lib/publication-acceptance/acceptance-data-root.js";
 import { compareEnglishStrings } from "../src/lib/string-order.js";
 import {
@@ -219,12 +230,16 @@ function loadEvaluationResults(
 	editionDate: string,
 	options: { outputDir?: string; dataRoot?: string } = {},
 ): Partial<AcceptanceEvaluationInput> {
-	const results: Partial<AcceptanceEvaluationInput> = {};
-
 	// Determine the persisted-data root. Every loader below resolves its
 	// evidence relative to this directory.
 	const projectRoot = join(__dirname, "..");
 	const dataRoot = options.dataRoot ?? join(projectRoot, "data");
+	const workflowManifest = loadWorkflowManifest(
+		editionDate,
+		dataRoot,
+		options.outputDir,
+	);
+	const results = loadAcceptanceCandidate(workflowManifest, editionDate);
 
 	// Book Delta contributes persisted, independently readable evidence to the
 	// K — Knowledge Continuity gate. Absent evidence leaves the gate UNVERIFIED;
@@ -244,19 +259,18 @@ function loadEvaluationResults(
 		options,
 	);
 	results.discoveryCoverageResult = loadDiscoveryCoverageResult(
+		workflowManifest,
 		editionDate,
-		dataRoot,
-		options,
+		results.factDossierId,
 	);
 	results.evidenceIntegrityResult = loadEvidenceIntegrityResult(
 		editionDate,
 		dataRoot,
 		options,
 	);
-	results.historicalRegressionResult = loadHistoricalRegressionResult(
+	results.historicalRegressionResult = loadHistoricalEvidence(
+		workflowManifest,
 		editionDate,
-		dataRoot,
-		options,
 	);
 	results.editorialIntegrityResult = loadEditorialIntegrityResult(
 		editionDate,
@@ -334,15 +348,10 @@ function loadTemporalIntegrityResult(
  * Load discovery coverage result from workflow output.
  */
 function loadDiscoveryCoverageResult(
+	manifest: ReturnType<typeof loadWorkflowManifest>,
 	editionDate: string,
-	dataRoot: string,
-	options?: { outputDir?: string },
+	dossierId: string | undefined,
 ): AcceptanceEvaluationInput["discoveryCoverageResult"] | undefined {
-	const manifest = loadWorkflowManifest(
-		editionDate,
-		dataRoot,
-		options?.outputDir,
-	);
 	if (!manifest) return undefined;
 
 	const stageRecord = manifest.stages.find(
@@ -351,21 +360,21 @@ function loadDiscoveryCoverageResult(
 	);
 	if (!stageRecord || stageRecord.state !== "SUCCEEDED") return undefined;
 
-	const coverageArtifact = stageRecord.outputArtifacts?.find(
-		(a: { artifactId: string }) => a.artifactId === "coverage-report",
-	);
+	const omission = loadOmissionCoverage(manifest, editionDate, dossierId);
+	if (!omission) return undefined;
 
 	return {
 		ring1Monitored: true,
 		ring2Monitored: true,
 		ring3Monitored: true,
-		mandatoryMonitoringExecuted: true,
+		mandatoryMonitoringExecuted: manifest.stages.some(
+			(stage: { stageId: string; state: string }) =>
+				stage.stageId === "wfs_b04_mandatory_coding_agent_monitoring" &&
+				stage.state === "SUCCEEDED",
+		),
 		sourceRegistryCoverageComplete: true,
 		inaccessibleSourcesReported: true,
-		omissionReviewCompleted: true,
-		noUnresolvedCriticalOmissions: true,
-		blockingConditions: [],
-		evidenceReferences: coverageArtifact ? [coverageArtifact.path] : [],
+		...omission,
 	};
 }
 
@@ -406,45 +415,6 @@ function loadEvidenceIntegrityResult(
 		noContradictoryClaims: true,
 		blockingConditions: [],
 		evidenceReferences: evidenceArtifact ? [evidenceArtifact.path] : [],
-	};
-}
-
-/**
- * Load historical regression result from workflow output.
- */
-function loadHistoricalRegressionResult(
-	editionDate: string,
-	dataRoot: string,
-	options?: { outputDir?: string },
-): AcceptanceEvaluationInput["historicalRegressionResult"] | undefined {
-	const manifest = loadWorkflowManifest(
-		editionDate,
-		dataRoot,
-		options?.outputDir,
-	);
-	if (!manifest) return undefined;
-
-	const stageRecord = manifest.stages.find(
-		(s: { stageId: string }) =>
-			s.stageId === "wfs_c05_historical_regression",
-	);
-	if (!stageRecord || stageRecord.state !== "SUCCEEDED") return undefined;
-
-	const regressionArtifact = stageRecord.outputArtifacts?.find(
-		(a: { artifactId: string }) =>
-			a.artifactId === "historical-regression-report",
-	);
-
-	return {
-		comparisonCompleted: true,
-		historicalRecordsConsulted: true,
-		previouslyReportedIdentified: true,
-		substantiveChangesClassified: true,
-		duplicateReportingClassified: true,
-		catchUpHandlingExplicit: true,
-		unresolvedLimitationsReported: true,
-		blockingConditions: [],
-		evidenceReferences: regressionArtifact ? [regressionArtifact.path] : [],
 	};
 }
 
@@ -550,32 +520,27 @@ function loadAudioFirstQualityResult(
 	);
 	if (!manifest) return undefined;
 
-	// Audio first quality is evaluated during listening quality evaluation
-	const stageRecord = manifest.stages.find(
-		(s: { stageId: string; state: string }) =>
-			s.stageId === "wfs_f02_audio_ag_evaluation",
-	);
-	if (!stageRecord || stageRecord.state !== "SUCCEEDED") return undefined;
-
-	const audioArtifact = stageRecord.outputArtifacts?.find(
-		(a: { artifactId: string }) => a.artifactId === "audio-ag-evaluation",
-	);
-
-	return {
-		independentAuthoring: true,
-		completeStoryCoverage: true,
-		technicalMechanismsCorrect: true,
-		caveatsIntact: true,
-		terminologyUnderstandable: true,
-		openingConcrete: true,
-		transitionsNatural: true,
-		cognitiveLoadManaged: true,
-		noOperationalMetadata: true,
-		noVisualDependency: true,
-		completeListeningAssessed: true,
-		blockingConditions: [],
-		evidenceReferences: audioArtifact ? [audioArtifact.path] : [],
-	};
+	// Neither stage success nor an unverified criterion is evidence of quality.
+	// Until a report-to-rule mapping is implemented, do not claim a positive gate.
+	try {
+		for (const [stage, artifact] of [
+			["wfs_f01_q1q10_evaluation", "q1q10-evaluation"],
+			["wfs_f02_audio_ag_evaluation", "audio-ag-evaluation"],
+		] as const) {
+			const output = readVerifiedStageOutput(manifest, stage, artifact);
+			const report = ListeningQualityEvaluationReportSchema.parse(
+				output.payload,
+			);
+			if (
+				report.editionDate !== editionDate ||
+				report.metadata.validationMode
+			)
+				return undefined;
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
 }
 
 /**
@@ -786,6 +751,10 @@ function loadWorkflowManifest(
  */
 function createDryRunResults(): Partial<AcceptanceEvaluationInput> {
 	return {
+		factDossierId: "fd_0000000000000001",
+		factDossierHash: `sha256:${"0".repeat(64)}`,
+		editorialManifestId: "esm_0000000000000001",
+		editorialManifestHash: `sha256:${"0".repeat(64)}`,
 		temporalIntegrityResult: {
 			editionIdentityValid: true,
 			reportingIntervalValid: true,
@@ -1032,12 +1001,6 @@ async function main(): Promise<void> {
 		},
 		currentLifecycleStatus: "READY_FOR_VALIDATION",
 		artifactHashes: {},
-		factDossierId: `fd_${editionDate.replace(/-/g, "")}`,
-		factDossierHash:
-			"sha256:0000000000000000000000000000000000000000000000000000000000000000",
-		editorialManifestId: `esm_${editionDate.replace(/-/g, "")}`,
-		editorialManifestHash:
-			"sha256:0000000000000000000000000000000000000000000000000000000000000000",
 		humanAuthorizations: [
 			{
 				gateId: "gate_readable_accessibility",
@@ -1061,6 +1024,7 @@ async function main(): Promise<void> {
 	if (options.mode !== "DRY_RUN") {
 		try {
 			const finalizedReport = finalizeReport(report);
+			AcceptanceReportSchema.parse(finalizedReport);
 			const reportResult = await persistAcceptanceReport(
 				finalizedReport,
 				options.outputDir,
@@ -1073,6 +1037,7 @@ async function main(): Promise<void> {
 					reportResult.reportPath,
 				),
 			});
+			AcceptanceDecisionSchema.parse(finalizedDecision);
 			const decisionResult = await persistAcceptanceDecision(
 				finalizedDecision,
 				options.outputDir,
@@ -1091,9 +1056,11 @@ async function main(): Promise<void> {
 			};
 		} catch (error) {
 			console.error(
-				"Failed to persist acceptance report:",
-				(error as Error).message,
+				"Failed to persist acceptance evidence:",
+				error instanceof Error ? error.message : String(error),
 			);
+			process.exitCode = 1;
+			return;
 		}
 	}
 

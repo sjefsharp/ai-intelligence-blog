@@ -9,13 +9,32 @@
  */
 
 import { readdirSync } from "fs";
+import { readFile } from "node:fs/promises";
+import { z } from "astro/zod";
+import { Temporal } from "@js-temporal/polyfill";
 import {
 	type CanonicalReferences,
 	type PublicationMetadata,
 } from "./schema.js";
-import type { CanonicalFactDossier } from "../fact-dossier/schema.js";
-import type { EditorialSelectionManifest } from "../editorial-selection/schema.js";
-import type { HistoricalRegressionReport } from "../historical-regression/schema.js";
+import {
+	CanonicalFactDossierSchema,
+	type CanonicalFactDossier,
+} from "../fact-dossier/schema.js";
+import { verifyDossierContentHash } from "../fact-dossier/canonical.js";
+import {
+	EditorialSelectionManifestSchema,
+	type EditorialSelectionManifest,
+} from "../editorial-selection/schema.js";
+import { computeManifestContentHash } from "../editorial-selection/store.js";
+import {
+	EditorialOmissionEvidenceSchema,
+	type EditorialOmissionEvidence,
+} from "../editorial-selection/omission-evidence.js";
+import {
+	HistoricalRegressionReportSchema,
+	type HistoricalRegressionReport,
+} from "../historical-regression/schema.js";
+import { computeRegressionReportContentHash } from "../historical-regression/store.js";
 import {
 	createCanonicalPublicationMetadata,
 	computeContentHash,
@@ -27,6 +46,7 @@ export interface ResearchAuditGenerationInput {
 	factDossier: CanonicalFactDossier;
 	editorialManifest: EditorialSelectionManifest;
 	historicalRegression: HistoricalRegressionReport | null;
+	omissionReview?: EditorialOmissionEvidence;
 	dataDir?: string;
 	now?: string;
 	generatedBy?: string;
@@ -58,14 +78,21 @@ function formatWindow(window: {
 	end: string;
 	timezone: string;
 }): string {
-	const start = new Date(window.start);
-	const end = new Date(window.end);
-	const fmt: Intl.DateTimeFormatOptions = {
+	const format = new Intl.DateTimeFormat("nl-NL", {
+		year: "numeric",
+		month: "long",
+		day: "numeric",
 		hour: "2-digit",
 		minute: "2-digit",
 		timeZone: window.timezone,
-	};
-	return `${start.toLocaleTimeString("nl-NL", fmt)}–${end.toLocaleTimeString("nl-NL", fmt)} ${window.timezone}`;
+	});
+	const start = format.format(
+		Temporal.Instant.from(window.start).epochMilliseconds,
+	);
+	const end = format.format(
+		Temporal.Instant.from(window.end).epochMilliseconds,
+	);
+	return `${start} – ${end} (${window.timezone})`;
 }
 
 function countWords(text: string): number {
@@ -87,17 +114,10 @@ function buildSourceReferenceSection(
 	const uniqueSources = [...new Set(sources)];
 
 	let md = "## Bronnenoverzicht\n\n";
-	md += "| Bron ID | URL | Tier | Toegankelijkheid |\n";
-	md += "|---------|-----|------|------------------|\n";
+	md += "| URL |\n|-----|\n";
 
 	for (const sourceRef of uniqueSources) {
-		const source = factDossier.candidates
-			.flatMap((c) => c.claims)
-			.find((claim) => claim.supportingEvidenceUrls.includes(sourceRef));
-		const url = sourceRef;
-		const tier = source?.verificationLevel || "onbekend";
-		const accessibility = "open"; // Would need source registry lookup
-		md += `| \`${sourceRef}\` | ${url} | ${tier} | ${accessibility} |\n`;
+		md += `| ${sourceRef.replaceAll("|", "%7C")} |\n`;
 	}
 
 	return md;
@@ -181,7 +201,9 @@ function buildEditorialAccountabilitySection(
 	return md;
 }
 
-function buildOmissionReviewSection(omissionReview: any): string {
+function buildOmissionReviewSection(
+	omissionReview?: EditorialOmissionEvidence,
+): string {
 	let md = "## Omissiereview\n\n";
 
 	if (!omissionReview) {
@@ -193,11 +215,11 @@ function buildOmissionReviewSection(omissionReview: any): string {
 	md += `**Versie**: ${omissionReview.version || "onbekend"}\n\n`;
 
 	if (omissionReview.newlyDiscoveredCandidates?.length > 0) {
-		md += "### Nieuwo ontdekte kandidaten\n\n";
-		md += "| Kandidaat ID | Titel | Reden |\n";
-		md += "|--------------|-------|-------|\n";
+		md += "### Nieuw ontdekte kandidaten\n\n";
+		md += "| Kandidaat-ID | Classificatie | Herstelstatus |\n";
+		md += "|--------------|---------------|---------------|\n";
 		for (const c of omissionReview.newlyDiscoveredCandidates) {
-			md += `| \`${c.candidateId || c.id}\` | ${c.title || c.candidateTitle} | ${c.justification || "Nieuw in rapportagevenster"} |\n`;
+			md += `| \`${c.id}\` | ${c.omissionClassification} | ${c.repairStatus} |\n`;
 		}
 		md += "\n";
 	}
@@ -205,7 +227,7 @@ function buildOmissionReviewSection(omissionReview: any): string {
 	if (omissionReview.criticalAndMaterialOmissionsRepaired?.length > 0) {
 		md += "### Herstelde kritieke/materiële omissies\n\n";
 		for (const r of omissionReview.criticalAndMaterialOmissionsRepaired) {
-			md += `- \`${r.candidateId}\`: ${r.repairDescription || "Hersteld via aanvullende zoekopdracht"}\n`;
+			md += `- \`${r.candidateId}\`: ${r.repairAction}\n`;
 		}
 		md += "\n";
 	}
@@ -213,7 +235,7 @@ function buildOmissionReviewSection(omissionReview: any): string {
 	if (omissionReview.remainingCoverageGaps?.length > 0) {
 		md += "### Resterende dekkingsgaten\n\n";
 		for (const gap of omissionReview.remainingCoverageGaps) {
-			md += `- ${gap.description || gap.domain}: ${gap.reason || "Geen bronnen gevonden"}\n`;
+			md += `- ${gap.description}\n`;
 		}
 		md += "\n";
 	}
@@ -351,6 +373,7 @@ export async function generateResearchAuditMarkdown(
 		factDossier,
 		editorialManifest,
 		historicalRegression,
+		omissionReview,
 		generatedBy = "research-audit-generator",
 	} = input;
 
@@ -388,7 +411,7 @@ export async function generateResearchAuditMarkdown(
 		"\n",
 		buildEditorialAccountabilitySection(editorialManifest, factDossier),
 		"\n",
-		buildOmissionReviewSection(null),
+		buildOmissionReviewSection(omissionReview),
 		"\n",
 		buildHistoricalRegressionSection(historicalRegression),
 		"\n",
@@ -396,21 +419,15 @@ export async function generateResearchAuditMarkdown(
 		"\n",
 		"## Methodologie & Kwaliteitsborging\n\n",
 		"### Bronverificatie\n",
-		"- Alle bronnen geverifieerd via originiele publicatie-URL's\n",
-		"- Tier-1 bronnen (officiële release notes, peer-reviewed papers) gewogen zwaarder\n",
-		"- Tier-2/3 bronnen (blogposts, community signalen) gemarkeerd als ondersteunend\n\n",
+		"- Het bronnenoverzicht toont de URL's die het dossier als onderbouwing bij claims vermeldt.\n\n",
 		"### Claim-verificatie\n",
-		"- Elke claim geverifieerd tegen minimaal één Tier-1 bron\n",
-		"- Conflicterende bronnen gemarkeerd en gedocumenteerd in onzekerheidsregister\n",
-		'- Claims zonder voldoende bewijs gemarkeerd als "onbeoordeeld"\n\n',
+		"- De tabel vermeldt per claim de vastgelegde verificatiestatus en bewijsclassificatie.\n\n",
 		"### Editoriële integriteit\n",
 		"- Selectiecriteria gepubliceerd en toepasbaar op alle kandidaten\n",
 		"- Geen vendor-bias: selectie op basis van materiële relevantie\n",
 		"- Uitgesloten kandidaten transparent gerapporteerd met redenen\n\n",
 		"### Historische continuïteit\n",
-		"- 7-kalenderdag regressie tegen eerdere edities\n",
-		"- Dubbele vermeldingen gedetecteerd en geconsolideerd\n",
-		"- Nieuwe informatie over historische items geaggregeerd\n\n",
+		"- Zie de status en ontbrekende gegevens hierboven voor de feitelijke dekking van de vergelijking.\n\n",
 	];
 
 	const markdown = lines.join("\n");
@@ -558,17 +575,60 @@ export async function loadResearchAuditGenerationInput(
  * Generate and persist the research audit artifact.
  * Entry point for workflow stage.
  */
-export async function generateResearchAudit(input: any): Promise<any> {
-	const editionDate = input.editionDate;
-
-	// Load input using existing loader
-	const loadedInput = await loadResearchAuditGenerationInput(
+export async function generateResearchAudit(rawInput: unknown) {
+	const input = z
+		.object({
+			editionDate: z.iso.date(),
+			"repaired-fact-dossier": z.string().min(1),
+			"resolved-editorial-manifest": z.string().min(1),
+			"historical-regression-report": z.string().min(1),
+			"omission-review-report": z.string().min(1),
+		})
+		.parse(rawInput);
+	const { editionDate } = input;
+	const load = async (path: string): Promise<unknown> =>
+		JSON.parse(await readFile(path, "utf8"));
+	const [dossier, selection, history, omission] = await Promise.all([
+		load(input["repaired-fact-dossier"]),
+		load(input["resolved-editorial-manifest"]),
+		load(input["historical-regression-report"]),
+		load(input["omission-review-report"]),
+	]);
+	const factDossier = CanonicalFactDossierSchema.parse(dossier);
+	const editorialManifest = EditorialSelectionManifestSchema.parse(selection);
+	const historicalRegression =
+		HistoricalRegressionReportSchema.parse(history);
+	const omissionReview = EditorialOmissionEvidenceSchema.parse(omission);
+	if (
+		[
+			factDossier.editionDate,
+			editorialManifest.editionDate,
+			historicalRegression.editionDate,
+			omissionReview.context.editionDate,
+		].some((date) => date !== editionDate) ||
+		!verifyDossierContentHash(factDossier) ||
+		editorialManifest.contentHash !==
+			computeManifestContentHash(editorialManifest) ||
+		historicalRegression.contentHash !==
+			computeRegressionReportContentHash(historicalRegression) ||
+		editorialManifest.inputDossier.dossierId !== factDossier.dossierId ||
+		editorialManifest.inputDossier.contentHash !==
+			factDossier.contentHash ||
+		historicalRegression.currentDossierVersion !== factDossier.dossierId ||
+		historicalRegression.currentDossierContentHash !==
+			factDossier.contentHash ||
+		omissionReview.finalDossierVersion !== factDossier.dossierId
+	)
+		throw new Error(
+			"Research audit inputs do not match the edition and dossier",
+		);
+	const result = await generateResearchAuditMarkdown({
 		editionDate,
-		"data",
-	);
-
-	// Generate the research audit
-	const result = await generateResearchAuditMarkdown(loadedInput);
+		factDossier,
+		editorialManifest,
+		historicalRegression,
+		omissionReview,
+	});
 
 	// Persist the artifact
 	const artifactPath = `editions/edition_${editionDate}/canonical/research-audit.md`;
@@ -577,9 +637,22 @@ export async function generateResearchAudit(input: any): Promise<any> {
 		artifactPath,
 		result.markdown,
 		result.metadata,
+		{ projectRoot: process.cwd() },
 	);
 
 	return {
+		outputArtifacts: [
+			{
+				artifactId: "research-audit-md",
+				path: artifactPath,
+				required: true,
+			},
+			{
+				artifactId: "research-audit-meta",
+				path: `${artifactPath}.meta.json`,
+				required: true,
+			},
+		],
 		markdown: result.markdown,
 		metadata: {
 			...result.metadata,

@@ -60,7 +60,17 @@ import type {
 	CanonicalCandidate,
 } from "../fact-dossier/schema.js";
 
-import { getEditorialWindow } from "../editorial-window.js";
+import {
+	getEditorialWindow,
+	isInEditorialWindow,
+} from "../editorial-window.js";
+import { ArxivAdapter } from "../collection/adapters/arxiv.js";
+import {
+	githubRoundupUrl,
+	retrieveGitHubLaunchIndex,
+	GITHUB_UNIVERSE_ARCHIVE,
+	searchGitHubUniverseArchive,
+} from "./github-launch-index.js";
 import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 
 import type { CandidateNewsItem, DiscoveredItem } from "../signal-desk.js";
@@ -197,14 +207,19 @@ export class OmissionReviewEngine {
 			addedCandidates,
 			updatedCandidates,
 		);
-		await this.persistReport(report);
-
 		this.context.completedAt = new Date().toISOString();
 		this.context.executedStrategies = this.strategyRecords
 			.filter((s) => s.executed)
 			.map((s) => s.strategy);
 
-		return { report, updatedDossier, addedCandidates, updatedCandidates };
+		const reportPath = await this.persistReport(report);
+		return {
+			report,
+			reportPath,
+			updatedDossier,
+			addedCandidates,
+			updatedCandidates,
+		};
 	}
 
 	/**
@@ -231,6 +246,11 @@ export class OmissionReviewEngine {
 
 		// Process discovery ledger records
 		for (const record of input.discoveryLedgerRecords) {
+			if (
+				record.status !== "CHECKED_FOUND" &&
+				record.status !== "CHECKED_NONE"
+			)
+				continue;
 			checkedSources.add(record.sourceId);
 
 			for (const ring of record.rings) {
@@ -283,6 +303,7 @@ export class OmissionReviewEngine {
 			"strategic-advisory-coverage-assessment",
 			"major-launch-sub-announcement-crosscheck",
 		];
+		const eventRoundups: string[] = [];
 
 		for (const strategy of strategies) {
 			const record: StrategyExecutionRecord = {
@@ -300,12 +321,10 @@ export class OmissionReviewEngine {
 			try {
 				switch (strategy) {
 					case "topic-driven-search":
-						await this.executeTopicDrivenSearch(
-							input,
-							initialCoverage,
-							record,
+						await this.executeTopicSearch(input, record);
+						throw new Error(
+							"Independent topic search has partial coverage: arXiv queries alone do not cover the required research scope",
 						);
-						break;
 					case "cross-vendor-comparison":
 						await this.executeCrossVendorComparison(
 							input,
@@ -318,6 +337,7 @@ export class OmissionReviewEngine {
 							input,
 							initialCoverage,
 							record,
+							eventRoundups,
 						);
 						break;
 					case "original-research-disclosure-search":
@@ -374,6 +394,7 @@ export class OmissionReviewEngine {
 							input,
 							initialCoverage,
 							record,
+							eventRoundups,
 						);
 						break;
 				}
@@ -392,122 +413,142 @@ export class OmissionReviewEngine {
 		}
 	}
 
-	/**
-	 * Topic-driven search across research domains
-	 */
-	private async executeTopicDrivenSearch(
+	private async executeTopicSearch(
 		input: OmissionReviewInput,
-		initialCoverage: { domainCoverage: Map<ResearchDomain, Set<string>> },
 		record: StrategyExecutionRecord,
 	): Promise<void> {
-		record.notes =
-			"Topic-driven search across all 13 research domains using keyword combinations";
+		const searches = [
+			{
+				sourceId: "arxiv-cs-se",
+				category: "cs.SE",
+				keyword: "coding agent",
+				domain: "agentic-ai-autonomous-software-engineering",
+			},
+			{
+				sourceId: "arxiv-cs-cl",
+				category: "cs.CL",
+				keyword: "multimodal reasoning",
+				domain: "foundation-models-reasoning-multimodality",
+			},
+		] as const;
+		for (const { sourceId, category, keyword, domain } of searches) {
+			const source = input.sourceRegistry.get(sourceId);
+			if (
+				source?.type !== "arxiv" ||
+				source.url !== `https://arxiv.org/rss/${category}`
+			) {
+				record.errors.push(
+					`Independent topic search has no executed retrieval evidence: registered arXiv ${category} source unavailable`,
+				);
+				continue;
+			}
+			try {
+				await this.retrieveArxivTopic(
+					input,
+					record,
+					source,
+					category,
+					keyword,
+					domain,
+				);
+			} catch (error) {
+				record.errors.push(
+					error instanceof Error ? error.message : String(error),
+				);
+			}
+		}
+	}
 
-		// For each research domain, identify keywords and search
-		const domainKeywords: Record<ResearchDomain, string[]> = {
-			"foundation-models-reasoning-multimodality": [
-				"reasoning model",
-				"multimodal",
-				"chain-of-thought",
-				"o1",
-				"o3",
-				"r1",
-			],
-			"agentic-ai-autonomous-software-engineering": [
-				"autonomous agent",
-				"agent orchestration",
-				"multi-agent",
-				"agent swarm",
-			],
-			"coding-agents-skills-mcp-hooks-plugins-apm": [
-				"agent skill",
-				"capability token",
-				"MCP",
-				"agent package manager",
-				"APM",
-			],
-			"agent-orchestration-evaluation-reliability-observability": [
-				"SWE-bench",
-				"AgentBench",
-				"tau-bench",
-				"agent evaluation",
-				"observability spine",
-			],
-			"context-engineering-memory-system1-routing": [
-				"context engineering",
-				"RAG",
-				"memory architecture",
-				"System-1",
-				"System-2",
-				"context compression",
-			],
-			"ai-inference-hardware-infrastructure": [
-				"vLLM",
-				"TGI",
-				"TensorRT-LLM",
-				"SGLang",
-				"PagedAttention",
-				"KV cache",
-				"disaggregated inference",
-			],
-			"security-sandboxing-software-supply-chains": [
-				"prompt injection",
-				"SLSA",
-				"SBOM",
-				"supply chain attack",
-				"WASM sandbox",
-				"model extraction",
-			],
-			"architecture-interoperability-open-standards": [
-				"ONNX",
-				"OpenTelemetry",
-				"OpenCost",
-				"CNCF",
-				"interoperability",
-				"vendor portability",
-			],
-			"enterprise-ai-adoption-organizational-transformation": [
-				"AI adoption",
-				"maturity model",
-				"pilot to production",
-				"organizational readiness",
-			],
-			"developer-productivity-software-delivery": [
-				"DORA",
-				"SPACE",
-				"coding assistant",
-				"developer productivity",
-				"software delivery",
-			],
-			"governance-policy-regulation": [
-				"EU AI Act",
-				"NIST AI RMF",
-				"AI governance",
-				"model card",
-				"system card",
-				"conformity assessment",
-			],
-			"ai-investment-economics-roi-market-developments": [
-				"AI investment",
-				"TCO",
-				"ROI",
-				"GPU economics",
-				"neocloud",
-				"API pricing",
-			],
-			"original-scientific-breakthroughs-emerging-research": [
-				"neuro-symbolic",
-				"world model",
-				"test-time compute",
-				"emerging paradigm",
-				"reproducibility",
-			],
-		};
-
-		// In a real implementation, this would query search APIs, arXiv, etc.
-		// For now, we record the strategy execution and note what would be searched
-		record.sourcesQueried = Object.keys(domainKeywords).length * 3; // 3 sources per domain
-		record.notes += `; Would search ${record.sourcesQueried} sources across ${Object.keys(domainKeywords).length} domains`;
+	private async retrieveArxivTopic(
+		input: OmissionReviewInput,
+		record: StrategyExecutionRecord,
+		source: NonNullable<
+			ReturnType<OmissionReviewInput["sourceRegistry"]["get"]>
+		>,
+		category: string,
+		keyword: string,
+		domain: ResearchDomain,
+	): Promise<void> {
+		const window = getEditorialWindow(input.editionDate);
+		const utcMinute = (timestamp: string) =>
+			timestamp.slice(0, 16).replace(/\D/g, "");
+		const startUtcMinute = utcMinute(
+			window.startZoned.toInstant().toString(),
+		);
+		const endUtcMinute = utcMinute(window.endZoned.toInstant().toString());
+		const queryNote = `${source.id}: ${category}, keyword "${keyword}", submission window ${startUtcMinute}–${endUtcMinute} UTC`;
+		record.notes = record.notes
+			? `${record.notes}; ${queryNote}`
+			: queryNote;
+		record.sourcesQueried += 1;
+		const result = await new ArxivAdapter().retrieveInSubmissionWindow(
+			{
+				sourceId: source.id,
+				url: source.url,
+				type: "arxiv",
+				ringAffinity: source.ringAffinity,
+				researchDomains: source.researchDomains,
+				subdomainTags: [],
+				parseOptions: { keywords: keyword },
+			},
+			{ startUtcMinute, endUtcMinute },
+		);
+		if (result.errors.length > 0) {
+			throw new Error(
+				`${source.id}: ${result.errors.map((error) => error.message).join("; ")}`,
+			);
+		}
+		const paperId = (url: string) =>
+			/^https?:\/\/arxiv\.org\/abs\/(\d{4}\.\d{4,5})(?:v\d+)?$/.exec(
+				url,
+			)?.[1];
+		const seen = new Set(
+			input.canonicalDossier.candidates.flatMap((candidate) =>
+				candidate.sources.map((reference) =>
+					paperId(reference.canonicalUrl),
+				),
+			),
+		);
+		for (const candidate of this.omittedCandidates) {
+			for (const url of candidate.sourceUrls) seen.add(paperId(url));
+		}
+		const leads: OmittedCandidate[] = [];
+		for (const item of result.items) {
+			const id = paperId(item.url);
+			if (!id || !item.title || !item.publishedAt) {
+				throw new Error(
+					`${source.id}: malformed paper identity, title or timestamp`,
+				);
+			}
+			if (
+				!isInEditorialWindow(item.publishedAt, input.editionDate) ||
+				seen.has(id)
+			)
+				continue;
+			seen.add(id);
+			leads.push({
+				id: `omit_${crypto.createHash("sha256").update(`arxiv:${id}`).digest("hex").slice(0, 16)}`,
+				title: item.title,
+				summary: item.summary ?? "",
+				sourceIds: [source.id],
+				sourceUrls: [item.url.replace(/^http:/, "https:")],
+				proposedPublicationTimestamp: item.publishedAt,
+				researchDomains: [domain],
+				subdomainTags: [],
+				ringClassification: [item.ring],
+				evidenceClass: "UNVERIFIED_CLAIM",
+				tier: source.tier,
+				discoveredByStrategy: "topic-driven-search",
+				discoveredAt: item.retrievedAt,
+				claims: [],
+				omissionClassification: "INSUFFICIENT_EVIDENCE",
+				omissionReasoning:
+					"arXiv submission metadata is a discovery lead, not verified evidence of public disclosure time or research claims",
+				repairStatus: "UNRESOLVED",
+			});
+		}
+		this.omittedCandidates.push(...leads);
+		record.candidatesFound += leads.length;
 	}
 
 	/**
@@ -518,30 +559,62 @@ export class OmissionReviewEngine {
 		initialCoverage: { checkedSources: Set<string> },
 		record: StrategyExecutionRecord,
 	): Promise<void> {
-		record.notes = "Cross-vendor comparison of major AI lab announcements";
-
-		const majorVendors = [
-			"openai",
-			"anthropic",
-			"google",
-			"deepmind",
-			"meta",
-			"microsoft",
-			"mistral",
-			"cohere",
-			"xai",
-			"deepseek",
-			"nvidia",
-			"github",
-		];
-
-		for (const vendor of majorVendors) {
-			// Check if vendor sources were already checked
-			const vendorSources = Array.from(
-				initialCoverage.checkedSources,
-			).filter((s) => s.toLowerCase().includes(vendor));
-
-			if (vendorSources.length === 0) {
+		const publisherDomains: Record<string, string[]> = {
+			openai: ["openai.com"],
+			anthropic: ["anthropic.com", "claude.com"],
+			google: ["google.com", "blog.google", "research.google"],
+			deepmind: ["deepmind.google", "deepmind.com"],
+			meta: ["facebook.com", "fb.com", "ai.meta.com"],
+			microsoft: ["microsoft.com", "visualstudio.com"],
+			mistral: ["mistral.ai"],
+			cohere: ["cohere.com"],
+			xai: ["x.ai"],
+			deepseek: ["deepseek.com"],
+			nvidia: ["nvidia.com"],
+			github: ["github.blog"],
+		};
+		const githubOwners: Record<string, string | undefined> = {
+			openai: "openai",
+			anthropics: "anthropic",
+			"google-gemini": "google",
+			"google-deepmind": "deepmind",
+			microsoft: "microsoft",
+			github: "github",
+		};
+		const publishersChecked = new Set<string>();
+		for (const id of initialCoverage.checkedSources) {
+			const source = input.sourceRegistry.get(id);
+			if (!source) continue;
+			let url: URL;
+			try {
+				url = new URL(source.url);
+			} catch {
+				continue;
+			}
+			if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+			for (const [publisher, domains] of Object.entries(
+				publisherDomains,
+			)) {
+				if (
+					domains.some(
+						(domain) =>
+							url.hostname === domain ||
+							url.hostname.endsWith(`.${domain}`),
+					)
+				) {
+					publishersChecked.add(publisher);
+				}
+			}
+			if (url.hostname === "github.com") {
+				const owner = url.pathname.toLowerCase().split("/")[1];
+				if (Object.hasOwn(githubOwners, owner) && githubOwners[owner]) {
+					publishersChecked.add(githubOwners[owner]);
+				}
+			}
+		}
+		const vendors = Object.keys(publisherDomains);
+		for (const vendor of vendors) {
+			if (!publishersChecked.has(vendor)) {
 				this.coverageGaps.push({
 					gapId: generateGapId(),
 					type: "SOURCE_UNAVAILABLE",
@@ -559,8 +632,7 @@ export class OmissionReviewEngine {
 			}
 		}
 
-		record.sourcesQueried = majorVendors.length;
-		record.notes += `; Compared ${majorVendors.length} major vendors`;
+		record.notes = `Reviewed existing ledger coverage: ${publishersChecked.size} of ${vendors.length} major publishers had a successful official source check; no new retrieval`;
 	}
 
 	/**
@@ -570,11 +642,26 @@ export class OmissionReviewEngine {
 		input: OmissionReviewInput,
 		initialCoverage: { checkedSources: Set<string> },
 		record: StrategyExecutionRecord,
+		eventRoundups: string[],
 	): Promise<void> {
-		record.notes =
-			"Event-centric search for major launch sub-announcements";
+		const github = input.sourceRegistry.get("github-engineering-blog");
+		if (
+			github?.organization === "GitHub" &&
+			github.ringAffinity.includes(1)
+		) {
+			record.sourcesQueried += 1;
+			record.notes = `First page of ${GITHUB_UNIVERSE_ARCHIVE}`;
+			eventRoundups.push(
+				...(await searchGitHubUniverseArchive(input.editionDate)),
+			);
+			record.notes += `; ${eventRoundups.length} in-window roundup links matched; linked pages require separate checks`;
+			throw new Error(
+				"Event discovery has partial coverage: one GitHub Universe archive page is not a cross-vendor event search",
+			);
+		}
+		record.notes = "Advisory checklist for researching major events";
 
-		// Known major events in the edition window that may have sub-announcements
+		// Research suggestions only; this list does not establish an event date.
 		const majorEvents = [
 			{
 				name: "GitHub Universe",
@@ -671,7 +758,7 @@ export class OmissionReviewEngine {
 						this.coverageGaps.push({
 							gapId: generateGapId(),
 							type: "RING_GAP",
-							description: `Potential ${event.name} sub-announcement on ${subTopic} not found in dossier`,
+							description: `Unverified checklist lead: look for ${subTopic} in the ${event.name} publisher index`,
 							significance: "medium",
 							affectedSources: vendorSources,
 							affectedDomains:
@@ -685,8 +772,9 @@ export class OmissionReviewEngine {
 			}
 		}
 
-		record.sourcesQueried = majorEvents.length;
-		record.notes += `; Cross-checked ${majorEvents.length} major events for sub-announcements`;
+		throw new Error(
+			"No publisher event index was retrieved for this review",
+		);
 	}
 
 	/**
@@ -707,20 +795,20 @@ export class OmissionReviewEngine {
 			"arxiv-cs-se",
 			"arxiv-cs-cr",
 			"arxiv-stat-ml",
-			"neurips",
-			"icml",
-			"iclr",
-			"mlsys",
-			"osdi",
-			"sosp",
+			"neurips-proceedings",
+			"icml-proceedings",
+			"iclr-proceedings",
+			"mlsys-proceedings",
+			"osdi-proceedings",
+			"sosp-proceedings",
 			"pldi",
 			"asplos",
 			"stanford-hai",
 			"mit-csail",
-			"berkeley-bair",
-			"mila",
-			"allen-ai",
-			"turing-institute",
+			"bair-berkeley",
+			"mila-quebec-ai",
+			"allen-institute-ai",
+			"alan-turing-institute",
 		];
 
 		let uncheckedCount = 0;
@@ -920,6 +1008,14 @@ export class OmissionReviewEngine {
 	): Promise<void> {
 		record.notes =
 			"Compare with available prior editions (rolling 7-day history)";
+		for (const status of ["missing", "invalid", "unreadable"] as const) {
+			const dates =
+				input.historyLimitations
+					?.filter((row) => row.status === status)
+					.map((row) => row.date) ?? [];
+			if (dates.length)
+				record.notes += `; ${status}: ${dates.join(", ")}`;
+		}
 
 		if (
 			!input.previousEditionDossiers ||
@@ -936,10 +1032,11 @@ export class OmissionReviewEngine {
 				discoveredAt: new Date().toISOString(),
 				mitigation:
 					"Ensure previous edition dossiers are persisted and accessible",
-				blockingReviewCompleteness: true,
+				blockingReviewCompleteness: !hasOnlyMissingPriorDossiers(input),
 			});
-			record.sourcesQueried = 0;
-			return;
+			throw new Error(
+				"No prior editions available for historical comparison",
+			);
 		}
 
 		// Check for topics that appeared in previous editions but not current
@@ -977,7 +1074,7 @@ export class OmissionReviewEngine {
 		}
 
 		record.sourcesQueried = input.previousEditionDossiers.length;
-		record.notes += `; Compared with ${input.previousEditionDossiers.length} prior editions`;
+		record.notes += `; compared: ${input.previousEditionDossiers.map((dossier) => dossier.editionDate).join(", ")}`;
 	}
 
 	/**
@@ -1065,33 +1162,33 @@ export class OmissionReviewEngine {
 		const advisoryChecks = [
 			{
 				name: "Gartner",
+				sourceId: "gartner-press-releases",
 				publicFeeds: ["newsroom", "hype-cycle", "magic-quadrant"],
 				paywalled: true,
 			},
 			{
 				name: "McKinsey Global Institute",
+				sourceId: "mckinsey-insights",
 				publicFeeds: ["insights", "mgi-research"],
 				paywalled: true,
 			},
 			{
 				name: "Forrester",
+				sourceId: "forrester-blogs",
 				publicFeeds: ["blogs", "predictions"],
 				paywalled: true,
 			},
 			{
 				name: "IDC",
+				sourceId: "idc-rss-feeds",
 				publicFeeds: ["press-releases", "trackers"],
 				paywalled: true,
 			},
 		];
 
 		for (const advisory of advisoryChecks) {
-			const sourceChecked = Array.from(
-				initialCoverage.checkedSources,
-			).some((s) =>
-				s
-					.toLowerCase()
-					.includes(advisory.name.toLowerCase().replace(" ", "-")),
+			const sourceChecked = initialCoverage.checkedSources.has(
+				advisory.sourceId,
 			);
 
 			const gap: StrategicResearchGap = {
@@ -1146,9 +1243,82 @@ export class OmissionReviewEngine {
 		input: OmissionReviewInput,
 		initialCoverage: { checkedSources: Set<string> },
 		record: StrategyExecutionRecord,
+		eventRoundups: readonly string[],
 	): Promise<void> {
 		record.notes =
-			"Cross-check major launch announcements for material sub-announcements";
+			"Advisory checklist for researching launch sub-announcements";
+		const sources = input.canonicalDossier.candidates.flatMap(
+			(candidate) => candidate.sources,
+		);
+		const roundups = new Map<string, string>();
+		const rememberRoundup = (rawUrl: string, sourceId: string) => {
+			const url = githubRoundupUrl(rawUrl);
+			if (!url) return;
+			url.hash = "";
+			if (!roundups.has(url.href)) roundups.set(url.href, sourceId);
+		};
+		for (const source of sources)
+			rememberRoundup(source.canonicalUrl, source.sourceId);
+		for (const observation of input.discoveryLedgerRecords) {
+			if (
+				observation.status !== "CHECKED_FOUND" ||
+				!observation.rings.includes(1) ||
+				input.sourceRegistry.get(observation.sourceId)?.organization !==
+					"GitHub"
+			)
+				continue;
+			for (const url of observation.sourceUrls ?? [])
+				rememberRoundup(url, observation.sourceId);
+		}
+		for (const url of eventRoundups)
+			rememberRoundup(url, "github-universe-archive");
+		if (roundups.size > 0) {
+			const dossierUrls = sources.map((source) => source.canonicalUrl);
+			if (roundups.size > 3)
+				record.errors.push(
+					"More than three GitHub launch roundups; the remaining roundups were not queried",
+				);
+			for (const [url, sourceId] of Array.from(roundups)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.slice(0, 3)) {
+				record.sourcesQueried += 1;
+				try {
+					const entries = await retrieveGitHubLaunchIndex({
+						publisherUrl: url,
+						editionDate: input.editionDate,
+						dossierUrls,
+					});
+					const unmatched = entries.filter(
+						(entry) => !entry.alreadyReferenced,
+					);
+					record.notes +=
+						entries.length === 0
+							? `; ${url}: roundup dated outside this edition window`
+							: `; ${url}: inspected ${entries.length} announcement anchors; ${unmatched.length} not directly referenced`;
+					for (const entry of unmatched) {
+						this.coverageGaps.push({
+							gapId: `gap_${crypto.createHash("sha256").update(entry.url).digest("hex").slice(0, 16)}`,
+							type: "RING_GAP",
+							description:
+								"GitHub Universe roundup section not directly referenced by the dossier; coverage via another primary page is possible",
+							significance: "medium",
+							affectedSources: [sourceId],
+							affectedDomains: [],
+							discoveredAt: new Date().toISOString(),
+							mitigation: `Compare the material claims in ${entry.url} with existing dossier evidence`,
+							blockingReviewCompleteness: false,
+						});
+					}
+				} catch (error) {
+					record.errors.push(
+						`${url}: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+			}
+			throw new Error(
+				"Major launch cross-check has partial coverage: GitHub Universe roundups do not cover other launch indexes",
+			);
+		}
 
 		// Check if major launch events have complete sub-announcement coverage
 		const launchEvents = [
@@ -1258,7 +1428,7 @@ export class OmissionReviewEngine {
 						this.coverageGaps.push({
 							gapId: generateGapId(),
 							type: "RING_GAP",
-							description: `${launch.vendor} ${launch.event} sub-area "${subArea}" not found in dossier`,
+							description: `Unverified checklist lead: look for ${subArea} in the ${launch.event} publisher index`,
 							significance: "medium",
 							affectedSources: vendorSources,
 							affectedDomains:
@@ -1272,8 +1442,9 @@ export class OmissionReviewEngine {
 			}
 		}
 
-		record.sourcesQueried = launchEvents.length;
-		record.notes += `; Cross-checked ${launchEvents.length} major launches for sub-announcements`;
+		throw new Error(
+			"No publisher launch index was retrieved for this review",
+		);
 	}
 
 	/**
@@ -2012,9 +2183,11 @@ export class OmissionReviewEngine {
 			finalDossierVersion: updatedDossier.dossierId,
 			executionTimestamps: {
 				startedAt: this.context!.startedAt,
-				strategyExecutionCompletedAt:
-					this.strategyRecords[this.strategyRecords.length - 1]
-						?.executedAt,
+				strategyExecutionCompletedAt: this.strategyRecords.every(
+					(strategy) => strategy.executed,
+				)
+					? this.strategyRecords.at(-1)?.executedAt
+					: undefined,
 				candidateInvestigationCompletedAt: completedAt,
 				verificationCompletedAt: completedAt,
 				dossierRepairCompletedAt: completedAt,
@@ -2041,28 +2214,41 @@ export class OmissionReviewEngine {
 	/**
 	 * Persist the omission review report
 	 */
-	private async persistReport(report: OmissionReviewReport): Promise<void> {
-		await fencedWrite(async () => {
+	private async persistReport(report: OmissionReviewReport): Promise<string> {
+		return fencedWrite(async () => {
 			const fs = await import("fs/promises");
 			const path = await import("path");
 
 			await fs.mkdir(this.reportDir, { recursive: true });
 
-			const filename = `${report.context.editionDate}_${report.context.executionId.slice(0, 8)}.json`;
+			const filename = `${report.context.editionDate}_${report.context.executionId}.json`;
 			const filepath = path.join(this.reportDir, filename);
 
-			await fs.writeFile(
-				filepath,
-				JSON.stringify(report, null, 2),
-				"utf-8",
-			);
+			await fs.writeFile(filepath, JSON.stringify(report, null, 2), {
+				encoding: "utf-8",
+				flag: "wx",
+			});
+			return filepath;
 		});
 	}
 }
 
-/**
- * Create an OmissionReviewEngine instance
- */
+/** Distinguish an absent archive from unreadable or invalid records. */
+export function hasOnlyMissingPriorDossiers({
+	historyLimitations,
+	previousEditionDossiers,
+}: Pick<
+	OmissionReviewInput,
+	"historyLimitations" | "previousEditionDossiers"
+>): boolean {
+	return (
+		!previousEditionDossiers?.length &&
+		!!historyLimitations?.length &&
+		historyLimitations.every(({ status }) => status === "missing")
+	);
+}
+
+/** Create an OmissionReviewEngine instance. */
 export function createOmissionReviewEngine(
 	reportDir?: string,
 ): OmissionReviewEngine {

@@ -52,6 +52,10 @@ export interface IndicatorContext {
 	editionCandidates: CanonicalCandidateCore[];
 	/** Edition date (YYYY-MM-DD). */
 	editionDate: string;
+	/** Pre-built indexes for efficient overlap detection. */
+	sourceIndex?: Map<string, Set<string>>;
+	orgIndex?: Map<string, Set<string>>;
+	techIndex?: Map<string, Set<string>>;
 }
 
 function makeIndicator(
@@ -470,23 +474,64 @@ export function computeEditorialReadinessIndicators(
 	// --------------------------------------------------------------------------
 	// 10. Potential overlap with other candidates
 	// --------------------------------------------------------------------------
-	const others = context.editionCandidates.filter(
-		(c) => c.candidateId !== candidate.candidateId,
-	);
+	// Build or reuse indexes for efficient lookup
+	let sourceIndex = context.sourceIndex;
+	let orgIndex = context.orgIndex;
+	let techIndex = context.techIndex;
+	if (!sourceIndex || !orgIndex || !techIndex) {
+		sourceIndex = new Map();
+		orgIndex = new Map();
+		techIndex = new Map();
+		for (const c of context.editionCandidates) {
+			for (const s of c.sources) {
+				let set = sourceIndex.get(s.sourceId);
+				if (!set) {
+					set = new Set();
+					sourceIndex.set(s.sourceId, set);
+				}
+				set.add(c.candidateId);
+			}
+			for (const org of c.organizations) {
+				let set = orgIndex.get(org);
+				if (!set) {
+					set = new Set();
+					orgIndex.set(org, set);
+				}
+				set.add(c.candidateId);
+			}
+			for (const tech of c.technologies) {
+				let set = techIndex.get(tech);
+				if (!set) {
+					set = new Set();
+					techIndex.set(tech, set);
+				}
+				set.add(c.candidateId);
+			}
+		}
+	}
 	const candidateSourceIds = new Set(
 		candidate.sources.map((s) => s.sourceId),
 	);
 	const candidateOrgs = new Set(candidate.organizations);
 	const candidateTech = new Set(candidate.technologies);
-	const sharedSourceCandidates = others.filter((o) =>
-		o.sources.some((s) => candidateSourceIds.has(s.sourceId)),
-	);
-	const sharedOrgCandidates = others.filter((o) =>
-		o.organizations.some((org) => candidateOrgs.has(org)),
-	);
-	const sharedTechCandidates = others.filter((o) =>
-		o.technologies.some((t) => candidateTech.has(t)),
-	);
+	const sharedSourceCandidates = new Set<string>();
+	for (const sourceId of candidateSourceIds) {
+		sourceIndex.get(sourceId)?.forEach((id) => {
+			if (id !== candidate.candidateId) sharedSourceCandidates.add(id);
+		});
+	}
+	const sharedOrgCandidates = new Set<string>();
+	for (const org of candidateOrgs) {
+		orgIndex.get(org)?.forEach((id) => {
+			if (id !== candidate.candidateId) sharedOrgCandidates.add(id);
+		});
+	}
+	const sharedTechCandidates = new Set<string>();
+	for (const tech of candidateTech) {
+		techIndex.get(tech)?.forEach((id) => {
+			if (id !== candidate.candidateId) sharedTechCandidates.add(id);
+		});
+	}
 	const previousSameEvent = candidate.previousCoverage.filter(
 		(p) =>
 			p.relationship === "same-event" ||
@@ -498,32 +543,44 @@ export function computeEditorialReadinessIndicators(
 			`${previousSameEvent.length} previous edition coverage(s) for the same event/development`,
 		);
 	}
-	if (sharedSourceCandidates.length > 0) {
+	if (sharedSourceCandidates.size > 0) {
 		overlapEvidence.push(
-			`Shares a source with ${sharedSourceCandidates.length} other candidate(s)`,
+			`Shares a source with ${sharedSourceCandidates.size} other candidate(s)`,
 		);
 	}
-	if (sharedOrgCandidates.length > 0) {
+	if (sharedOrgCandidates.size > 0) {
 		overlapEvidence.push(
-			`Shares an organization with ${sharedOrgCandidates.length} other candidate(s)`,
+			`Shares an organization with ${sharedOrgCandidates.size} other candidate(s)`,
 		);
 	}
-	if (sharedTechCandidates.length > 0) {
+	if (sharedTechCandidates.size > 0) {
 		overlapEvidence.push(
-			`Shares a technology with ${sharedTechCandidates.length} other candidate(s)`,
+			`Shares a technology with ${sharedTechCandidates.size} other candidate(s)`,
 		);
 	}
 	let potentialOverlap: ReadinessLevel;
-	if (previousSameEvent.length > 0 || sharedSourceCandidates.length > 0) {
+	if (previousSameEvent.length > 0 || sharedSourceCandidates.size > 0) {
 		potentialOverlap = "high";
-	} else if (
-		sharedOrgCandidates.length > 0 ||
-		sharedTechCandidates.length > 0
-	) {
+	} else if (sharedOrgCandidates.size > 0 || sharedTechCandidates.size > 0) {
 		potentialOverlap = "medium";
 	} else {
 		potentialOverlap = "low";
 	}
+
+	// Union of all overlapping candidate IDs for traceability
+	const allOverlappingIds = new Set<string>();
+	for (const id of sharedSourceCandidates) allOverlappingIds.add(id);
+	for (const id of sharedOrgCandidates) allOverlappingIds.add(id);
+	for (const id of sharedTechCandidates) allOverlappingIds.add(id);
+	// TraceableTo: reference the shared dimensions, not every candidate.
+	// Individual overlapping candidates are implied by the evidence string.
+	const overlappingTraceableTo: string[] = [];
+	if (sharedSourceCandidates.size > 0)
+		overlappingTraceableTo.push("shared-source-overlap");
+	if (sharedOrgCandidates.size > 0)
+		overlappingTraceableTo.push("shared-org-overlap");
+	if (sharedTechCandidates.size > 0)
+		overlappingTraceableTo.push("shared-tech-overlap");
 
 	return {
 		materialNovelty: makeIndicator(materialNovelty, noveltyEvidence, [
@@ -580,7 +637,11 @@ export function computeEditorialReadinessIndicators(
 		potentialOverlap: makeIndicator(
 			potentialOverlap,
 			overlapEvidence,
-			[candidate.candidateId, ...others.map((o) => o.candidateId)],
+			[
+				candidate.candidateId,
+				...overlappingTraceableTo,
+				...candidate.sources.map((s) => s.sourceId),
+			],
 			"No overlapping sources, organizations, or technologies detected in this edition.",
 		),
 		selectionNote:

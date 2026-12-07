@@ -15,6 +15,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { describeQuietEdition } from "./english-quiet-edition.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -319,6 +320,17 @@ export async function generateEnglishListeningNarrativeMarkdown(
 		};
 	}
 
+	if (stories.length === 0) {
+		return finish([
+			{
+				type: "opening",
+				content: describeQuietEdition(input.editorialManifest),
+				claimIds: [],
+				sourceIds: [],
+			},
+		]);
+	}
+
 	// Initialize LLM client
 	const llmClient = createFreeLLMClient(getDefaultLLMConfig());
 
@@ -466,42 +478,7 @@ export async function generateEnglishListeningNarrativeMarkdown(
 			);
 		}
 
-		// Assemble final markdown
-		const markdown = assembleMarkdown(
-			editionDate,
-			editionWindow,
-			completedSegments,
-		);
-
-		// Validate output
-		const outputValidation = validateEnglishListeningNarrativeOutput(
-			markdown,
-			input,
-		);
-
-		// Build traceability
-		const traceability = buildTraceability(completedSegments, stories);
-
-		// Compute metadata
-		const wordCount = countWords(markdown);
-		const estimatedListeningDurationMinutes = Math.ceil(wordCount / 150); // ~150 words per minute spoken
-		const contentHash = computeContentHash(markdown);
-		const artifactId = `pubart_${randomBytes(8).toString("hex")}`;
-
-		return {
-			markdown,
-			metadata: {
-				contentHash,
-				artifactId,
-				estimatedListeningDurationMinutes,
-				wordCount,
-				segmentCount: completedSegments.length,
-				storiesCovered: stories.length,
-			},
-			traceability,
-			checkpoint: null, // Generation complete, checkpoint no longer needed
-			validation: outputValidation,
-		};
+		return finish(completedSegments);
 	} catch (error) {
 		// Save error checkpoint for resumability
 		errors.push(
@@ -518,6 +495,42 @@ export async function generateEnglishListeningNarrativeMarkdown(
 			errors,
 		);
 		throw error;
+	}
+
+	function finish(
+		segments: NarrativeSegment[],
+	): EnglishListeningNarrativeGenerationResult {
+		const markdown = assembleMarkdown(editionDate, editionWindow, segments);
+
+		// Validate output
+		const outputValidation = validateEnglishListeningNarrativeOutput(
+			markdown,
+			input,
+		);
+
+		// Build traceability
+		const traceability = buildTraceability(segments, stories);
+
+		// Compute metadata
+		const wordCount = countWords(markdown);
+		const estimatedListeningDurationMinutes = Math.ceil(wordCount / 150); // ~150 words per minute spoken
+		const contentHash = computeContentHash(markdown);
+		const artifactId = `pubart_${randomBytes(8).toString("hex")}`;
+
+		return {
+			markdown,
+			metadata: {
+				contentHash,
+				artifactId,
+				estimatedListeningDurationMinutes,
+				wordCount,
+				segmentCount: segments.length,
+				storiesCovered: stories.length,
+			},
+			traceability,
+			checkpoint: null, // Generation complete, checkpoint no longer needed
+			validation: outputValidation,
+		};
 	}
 }
 
@@ -1161,7 +1174,7 @@ export function validateEnglishListeningNarrativeOutput(
 		errors.push("Missing or incorrect title");
 	}
 
-	if (!markdown.includes("## Story")) {
+	if (input.stories.length > 0 && !markdown.includes("## Story")) {
 		warnings.push("No story sections found (## Story N)");
 	}
 

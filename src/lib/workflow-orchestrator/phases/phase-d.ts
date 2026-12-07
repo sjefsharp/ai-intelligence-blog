@@ -15,35 +15,28 @@ import {
  * Entry point for workflow stage D02.
  * Verifies that all selected stories have complete evidence and no blocking unresolved issues.
  */
-export async function validateSelectionCompletenessWrapper(
-	input: any,
-): Promise<any> {
+export async function validateSelectionCompletenessWrapper(input: unknown) {
 	const result = await validateSelectionCompleteness(input);
 
 	return {
-		...result,
-		validated: true,
-		validatedAt: new Date().toISOString(),
-		validatedBy: "selection-completeness-validator",
+		"selection-validation": result,
+		outputArtifacts: [
+			{
+				artifactId: "selection-validation",
+				path: "memory://selection-validation",
+				required: true,
+			},
+		],
 	};
 }
 
 /**
  * Resolve Editorial Dependencies (D03_RESOLVE_EDITORIAL_DEPENDENCIES).
  * Entry point for workflow stage D03.
- * Applies existing contracts to resolve any remaining editorial dependencies.
+ * Hands off the checked editorial manifest without rewriting caveats.
  */
-export async function resolveEditorialDependenciesWrapper(
-	input: any,
-): Promise<any> {
-	const result = await resolveEditorialDependencies(input);
-
-	return {
-		...result,
-		resolved: true,
-		resolvedAt: new Date().toISOString(),
-		resolvedBy: "editorial-dependency-resolver",
-	};
+export async function resolveEditorialDependenciesWrapper(input: unknown) {
+	return resolveEditorialDependencies(input);
 }
 
 export { validateSelectionCompletenessWrapper as validateSelectionCompleteness };

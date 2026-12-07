@@ -31,10 +31,12 @@ import {
 	readFileSync,
 	rmSync,
 	mkdirSync,
+	mkdtempSync,
 	writeFileSync,
 	appendFileSync,
 } from "fs";
 import { join } from "path";
+import { tmpdir } from "node:os";
 
 import {
 	CURRENT_EDITION,
@@ -61,6 +63,7 @@ import {
 	compareVersions,
 	loadHistoricalEdition,
 	runHistoricalRegression,
+	executeHistoricalRegression,
 	createHistoricalRegressionStore,
 	computeRegressionReportContentHash,
 	deriveReportId,
@@ -628,6 +631,72 @@ describe("Historical relationship classification", () => {
 		}
 		expect(result.report.missingHistoricalEvidence).toHaveLength(7);
 		rmSync(emptyDir, { recursive: true, force: true });
+	});
+
+	it("hands off a persisted C05 report for an edition with no prior archives", async () => {
+		const root = mkdtempSync(join(tmpdir(), "historical-stage-"));
+		const cwd = process.cwd();
+		try {
+			process.chdir(root);
+			const dossierDir = join(root, "isolated-data", "fact-dossiers");
+			mkdirSync(dossierDir, { recursive: true });
+			const dossierPath = join(dossierDir, `edition_${EDITION}.json`);
+			writeFileSync(dossierPath, JSON.stringify(currentDossier));
+			const result = await executeHistoricalRegression({
+				editionDate: EDITION,
+				"canonical-fact-dossier": dossierPath,
+			});
+			expect(result.outputArtifacts).toEqual([
+				{
+					artifactId: "historical-regression-report",
+					path: expect.any(String),
+					required: true,
+				},
+			]);
+			const [artifact] = result.outputArtifacts;
+			expect(
+				artifact.path.startsWith(
+					join(root, "isolated-data", "historical-regression"),
+				),
+			).toBe(true);
+			const report = HistoricalRegressionReportSchema.parse(
+				JSON.parse(readFileSync(artifact.path, "utf8")),
+			);
+			expect(report.finalStatus).toBe("UNAVAILABLE");
+			expect(report.missingHistoricalEvidence).toHaveLength(7);
+			expect(report.currentDossierContentHash).toBe(
+				currentDossier.contentHash,
+			);
+			expect(computeRegressionReportContentHash(report)).toBe(
+				report.contentHash,
+			);
+			expect(existsSync(join(root, "data"))).toBe(false);
+		} finally {
+			process.chdir(cwd);
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("does not synthesize a current dossier if the C05 input file is missing", async () => {
+		const root = mkdtempSync(join(tmpdir(), "historical-stage-"));
+		const cwd = process.cwd();
+		try {
+			process.chdir(root);
+			await expect(
+				executeHistoricalRegression({
+					editionDate: EDITION,
+					"canonical-fact-dossier": join(
+						root,
+						"fact-dossiers",
+						`edition_${EDITION}.json`,
+					),
+				}),
+			).rejects.toMatchObject({ code: "ENOENT" });
+			expect(existsSync(join(root, "data"))).toBe(false);
+		} finally {
+			process.chdir(cwd);
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	it("ignores malformed disclosure timestamps during omission analysis", () => {

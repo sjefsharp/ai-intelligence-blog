@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 import type { CanonicalFactDossier } from "../fact-dossier/schema.js";
 import type { EditorialSelectionManifest } from "../editorial-selection/schema.js";
 import type { HistoricalRegressionReport } from "../historical-regression/schema.js";
+import { COVERAGE_LIMITATION } from "../omission-review/coverage-policy.js";
+import { fencedWrite } from "../workflow-orchestrator/write-fence.js";
 import type {
 	ArticleIdentity,
 	PublicationMetadata,
@@ -209,11 +211,6 @@ const __dirname = dirname(__filename);
 const PROJECT_ROOT = join(__dirname, "..", "..", "..");
 const DATA_DIR = join(PROJECT_ROOT, "data");
 const EVALUATION_DIR = join(DATA_DIR, "listening-quality-evaluations");
-const CHECKPOINT_DIR = join(
-	DATA_DIR,
-	"checkpoints",
-	"listening-quality-evaluation",
-);
 
 // ============================================================================
 // Helper Types
@@ -259,6 +256,13 @@ function getDefaultLLMConfig(): LLMClientConfig {
 		deterministic: true,
 		enableCache: true,
 		enableCheckpoints: true,
+		cacheDir: join(process.cwd(), "data", "llm-cache", "listening-quality"),
+		checkpointDir: join(
+			process.cwd(),
+			"data",
+			"checkpoints",
+			"listening-quality",
+		),
 	}).getConfig();
 }
 
@@ -712,6 +716,32 @@ function checkEditorialSelfCommentary(
  * Q7: Check opening quality.
  */
 function checkOpeningQuality(ctx: EvaluationContext): DeterministicCheckResult {
+	if (ctx.editorialManifest.stories.length === 0) {
+		const opening =
+			ctx.listeningNarrativeMarkdown.split(/^---\s*$|^##\s/m)[0];
+		const statesQuietDay = /\bgeen ontwikkelingen geselecteerd\b/i.test(
+			opening,
+		);
+		const disclosesLimit = /\bonderzoeksdekking was onvolledig\b/i.test(
+			opening,
+		);
+		const passed =
+			ctx.editorialManifest.readinessStatus !== "BLOCKED" &&
+			statesQuietDay &&
+			(!ctx.editorialManifest.caveats.includes(COVERAGE_LIMITATION) ||
+				disclosesLimit);
+		return {
+			passed,
+			details: passed
+				? "Opening meldt dat er geen ontwikkelingen zijn geselecteerd"
+				: "Opening meldt de stille editie of de onvolledige onderzoeksdekking niet duidelijk",
+			passageReferences: findPassageReferences(opening, [
+				/geen ontwikkelingen geselecteerd/i,
+				/onderzoeksdekking was onvolledig/i,
+			]),
+			evidence: [],
+		};
+	}
 	const openingSection =
 		ctx.listeningNarrativeMarkdown.split("## Verhaal")[0];
 	const refs: PassageReference[] = [];
@@ -1420,14 +1450,6 @@ export async function evaluateListeningQuality(
 	// Initialize LLM client
 	const llmClient = createFreeLLMClient(getDefaultLLMConfig());
 
-	// Validate configuration
-	const validation = await llmClient.validate();
-	if (!validation.valid && !validationMode) {
-		throw new Error(
-			`LLM client validation failed: ${validation.errors.join(", ")}`,
-		);
-	}
-
 	// Initialize context
 	const ctx: EvaluationContext = {
 		editionDate,
@@ -1452,6 +1474,15 @@ export async function evaluateListeningQuality(
 		},
 	};
 
+	if (!validationMode) {
+		const validation = await llmClient.validate();
+		if (!validation.valid) {
+			throw new Error(
+				`LLM client validation failed: ${validation.errors.join(", ")}`,
+			);
+		}
+	}
+
 	if (validationMode) {
 		ctx.llmClient.setValidationMode(true);
 	}
@@ -1466,7 +1497,10 @@ export async function evaluateListeningQuality(
 		{ criterionId: "Q5", check: () => checkFactualConsistency(ctx) },
 		{ criterionId: "Q3", check: () => checkSpokenReferences(ctx) },
 		{ criterionId: "Q4", check: () => checkNarrativeIndependence(ctx) },
-		{ criterionId: "Q6", check: () => checkEditorialSelfCommentary(ctx) },
+		{
+			criterionId: "Q6",
+			check: () => checkEditorialSelfCommentary(ctx),
+		},
 		{ criterionId: "Q7", check: () => checkOpeningQuality(ctx) },
 		{
 			criterionId: "Q10",
@@ -1752,14 +1786,29 @@ export async function evaluateListeningQuality(
 export async function persistEvaluationReport(
 	editionDate: string,
 	report: ListeningQualityEvaluationReport,
+	outputDirectory = EVALUATION_DIR,
 ): Promise<string> {
-	await fs.mkdir(EVALUATION_DIR, { recursive: true });
-	await fs.mkdir(CHECKPOINT_DIR, { recursive: true });
-
+	ListeningQualityEvaluationReportSchema.parse(report);
+	if (editionDate !== report.editionDate)
+		throw new Error("Listening quality report belongs to another edition");
 	const filename = `${editionDate}_${report.reportId}.json`;
-	const filepath = join(EVALUATION_DIR, filename);
-
-	await fs.writeFile(filepath, JSON.stringify(report, null, 2), "utf-8");
+	const filepath = join(outputDirectory, filename);
+	const bytes = JSON.stringify(report, null, 2);
+	await fencedWrite(async () => {
+		await fs.mkdir(outputDirectory, { recursive: true });
+		const temp = `${filepath}.${randomBytes(8).toString("hex")}.tmp`;
+		try {
+			await fs.writeFile(temp, bytes, {
+				encoding: "utf8",
+				flag: "wx",
+			});
+			await fs.rename(temp, filepath);
+		} finally {
+			await fs.rm(temp, { force: true });
+		}
+		if ((await fs.readFile(filepath, "utf8")) !== bytes)
+			throw new Error(`Q1–Q10 report readback failed: ${filepath}`);
+	});
 	return filepath;
 }
 

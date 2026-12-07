@@ -19,114 +19,61 @@ export * from "./semantic.js";
 export * from "./store.js";
 export * from "./engine.js";
 
+import { readFile } from "node:fs/promises";
+import { basename, dirname } from "node:path";
+import { z } from "astro/zod";
+import { CanonicalFactDossierSchema } from "../fact-dossier/schema.js";
+import { validateFactDossier } from "../fact-dossier/validate.js";
 import { runHistoricalRegression } from "./engine.js";
-import { readFileSync } from "fs";
 
-/**
- * Execute the historical regression.
- * Entry point for workflow stage C05_HISTORICAL_REGRESSION.
- */
-export async function executeHistoricalRegression(input: any): Promise<any> {
-	// Build the expected input structure from workflow artifacts
-	const factDossierArtifact =
-		input["canonical-fact-dossier"] || input.canonicalFactDossier || input;
+const stageInput = z.object({
+	editionDate: z.iso.date(),
+	"canonical-fact-dossier": z.string().min(1),
+});
 
-	console.log(
-		`[HistoricalRegression] Input keys: ${Object.keys(input).join(", ")}`,
-	);
-	console.log(
-		`[HistoricalRegression] factDossierArtifact type: ${typeof factDossierArtifact}, value:`,
-		factDossierArtifact,
-	);
-
-	// The stage input is untyped at its boundary and the fallbacks below are
-	// partial, so this local stays `any` rather than being given a narrower type.
-	let canonicalDossier: any;
-	// If artifact is a path string, load the dossier from file
-	if (typeof factDossierArtifact === "string") {
-		// Substitute edition template if present
-		const editionDate = input.editionDate;
-		const resolvedPath = factDossierArtifact
-			.replace("{edition}", editionDate)
-			.replace("${edition}", editionDate);
-		try {
-			canonicalDossier = JSON.parse(readFileSync(resolvedPath, "utf-8"));
-			console.log(
-				`[HistoricalRegression] Loaded fact dossier from ${resolvedPath}, candidates: ${canonicalDossier.candidates?.length || 0}`,
-			);
-		} catch (e) {
-			console.error(
-				`[HistoricalRegression] Failed to load fact dossier from ${resolvedPath}:`,
-				e,
-			);
-			canonicalDossier = { candidates: [] };
-		}
-	} else if (factDossierArtifact && typeof factDossierArtifact === "object") {
-		// Check if it's an artifact object with a path property
-		if (
-			factDossierArtifact.path &&
-			typeof factDossierArtifact.path === "string"
-		) {
-			const editionDate = input.editionDate;
-			const resolvedPath = factDossierArtifact.path
-				.replace("{edition}", editionDate)
-				.replace("${edition}", editionDate);
-			try {
-				canonicalDossier = JSON.parse(
-					readFileSync(resolvedPath, "utf-8"),
-				);
-				console.log(
-					`[HistoricalRegression] Loaded fact dossier from artifact path ${resolvedPath}, candidates: ${canonicalDossier.candidates?.length || 0}`,
-				);
-			} catch (e) {
-				console.error(
-					`[HistoricalRegression] Failed to load fact dossier from artifact path:`,
-					e,
-				);
-				canonicalDossier = { candidates: [] };
-			}
-		} else {
-			canonicalDossier = factDossierArtifact;
-			console.log(
-				`[HistoricalRegression] Received fact dossier object, candidates: ${canonicalDossier.candidates?.length || 0}`,
-			);
-		}
-	} else {
-		console.warn(
-			`[HistoricalRegression] Unexpected fact dossier artifact type: ${typeof factDossierArtifact}, value:`,
-			factDossierArtifact,
+/** Execute C05 against the current dossier and return its persisted report. */
+export async function executeHistoricalRegression(rawInput: unknown) {
+	const input = stageInput.parse(rawInput);
+	const { editionDate } = input;
+	const dossierPath = input["canonical-fact-dossier"];
+	const dossierDirectory = dirname(dossierPath);
+	if (basename(dossierDirectory) !== "fact-dossiers") {
+		throw new Error(
+			"C05 requires a dossier from the fact-dossiers directory",
 		);
-		canonicalDossier = { candidates: [] };
 	}
-
-	// Ensure candidates array exists
-	const candidates = Array.isArray(canonicalDossier.candidates)
-		? canonicalDossier.candidates
-		: [];
-
-	const regressionInput = {
-		editionDate: input.editionDate,
-		canonicalDossier: {
-			...canonicalDossier,
-			candidates,
-		},
-		dataDir: "data",
+	const canonicalDossier = CanonicalFactDossierSchema.parse(
+		JSON.parse(await readFile(dossierPath, "utf8")),
+	);
+	if (
+		canonicalDossier.editionDate !== editionDate ||
+		canonicalDossier.editionId !== `edition_${editionDate}`
+	) {
+		throw new Error(
+			"Historical regression dossier belongs to another edition",
+		);
+	}
+	const validation = validateFactDossier(canonicalDossier);
+	if (!validation.valid) {
+		throw new Error(
+			`Invalid historical regression dossier: ${validation.errors.join("; ")}`,
+		);
+	}
+	const { saveResult } = await runHistoricalRegression({
+		editionDate,
+		canonicalDossier,
+		dataDir: dirname(dossierDirectory),
 		persist: true,
-		now: new Date().toISOString(),
-		generatedBy: "historical-regression-engine",
+	});
+	if (!saveResult)
+		throw new Error("Historical regression report was not persisted");
+	return {
+		outputArtifacts: [
+			{
+				artifactId: "historical-regression-report",
+				path: saveResult.path,
+				required: true,
+			},
+		],
 	};
-
-	const result = await runHistoricalRegression(regressionInput);
-
-	// Return the report which has the relationships array that editorial selection expects
-	const report = result.report;
-	// Ensure relationships is an array
-	if (!Array.isArray(report.relationships)) {
-		report.relationships = [];
-	}
-	// Ensure required properties exist
-	if (!report.reportId) report.reportId = `hr_${Date.now()}`;
-	if (!report.contentHash) report.contentHash = `sha256:${Date.now()}`;
-	if (!report.finalStatus) report.finalStatus = "COMPLETE";
-	return report;
 }

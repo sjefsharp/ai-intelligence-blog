@@ -1890,100 +1890,94 @@ export class DiscoveryLedger {
 	 * Infer organization from source config
 	 */
 	private inferOrganization(config: SourceConfig): string {
-		const url = config.url.toLowerCase();
-
-		// Check specific GitHub organizations first
-		if (url.includes("github.com/mlcommons/")) return "MLCommons";
-		if (url.includes("github.com/llmperf/")) return "LLMPerf";
-
-		if (url.includes("aws.amazon.com") || url.includes("amazon"))
-			return "Amazon Web Services";
-		if (
-			url.includes("cloud.google.com") ||
-			url.includes("google") ||
-			url.includes("deepmind")
-		)
-			return "Google";
-		if (
-			url.includes("azure.microsoft.com") ||
-			url.includes("microsoft.com/research") ||
-			url.includes("devblogs.microsoft.com")
-		)
-			return "Microsoft";
-		if (url.includes("cloudflare.com")) return "Cloudflare";
-		if (url.includes("nvidia.com") || url.includes("developer.nvidia.com"))
-			return "NVIDIA";
-		if (url.includes("github.com") || url.includes("github.blog"))
-			return "GitHub";
-		if (url.includes("anthropic.com")) return "Anthropic";
-		if (url.includes("openai.com")) return "OpenAI";
-		if (
-			url.includes("ai.facebook.com") ||
-			url.includes("engineering.fb.com")
-		)
-			return "Meta";
-		if (url.includes("mistral.ai")) return "Mistral AI";
-		if (url.includes("cohere.com")) return "Cohere";
-		if (url.includes("x.ai")) return "xAI";
-		if (url.includes("deepseek.com")) return "DeepSeek";
-		if (url.includes("ollama.com")) return "Ollama";
-		if (url.includes("perplexity.ai")) return "Perplexity";
-		if (url.includes("huggingface.co")) return "Hugging Face";
-		if (url.includes("thinkingmachines.ai")) return "Thinking Machines Lab";
-		if (url.includes("transluce.org")) return "Transluce";
-		if (url.includes("timaeus.co")) return "Timaeus";
-		if (url.includes("goodfire.ai")) return "Goodfire";
-		if (url.includes("far.ai")) return "FAR.AI";
-		if (url.includes("eleuther.ai")) return "EleutherAI";
-		if (url.includes("langchain.com")) return "LangChain";
-		if (url.includes("supabase.com")) return "Supabase";
-		if (url.includes("weaviate.io")) return "Weaviate";
-		if (url.includes("pinecone.io")) return "Pinecone";
-		if (url.includes("dagster.io")) return "Dagster";
-		if (url.includes("cursor.com")) return "Cursor";
-		if (url.includes("windsurf.com")) return "Windsurf/Codeium";
-		if (url.includes("zed.dev")) return "Zed Industries";
-		if (url.includes("jetbrains.com") || url.includes("junie"))
-			return "JetBrains";
-		if (url.includes("apple.com") || url.includes("xcode")) return "Apple";
-		if (
-			url.includes("visualstudio.com") ||
-			url.includes("devblogs.microsoft.com/visualstudio")
-		)
-			return "Microsoft Visual Studio";
-		if (url.includes("havoptic.com")) return "Havoptic";
-		if (url.includes("agenticindex.io")) return "Agentic Index";
-		if (url.includes("devagentradar.com")) return "DevAgentRadar";
-		if (url.includes("simonwillison.net")) return "Simon Willison";
-		if (url.includes("lemire.me")) return "Daniel Lemire";
-		if (url.includes("hamel.dev")) return "Hamel Husain";
-		if (url.includes("lilianweng.github.io")) return "Lilian Weng";
-		if (url.includes("interconnected.org")) return "Matt Webb";
-		if (url.includes("allenai.org")) return "Allen Institute for AI";
-		if (url.includes("mila.quebec")) return "Mila Quebec AI Institute";
-		if (url.includes("bair.berkeley.edu")) return "Berkeley AI Research";
-		if (url.includes("hai.stanford.edu") || url.includes("ai.stanford.edu"))
-			return "Stanford University";
-		if (url.includes("aisi.gov.uk")) return "UK AI Security Institute";
-		if (url.includes("turing.ac.uk")) return "Alan Turing Institute";
-		if (url.includes("technologyreview.com"))
-			return "MIT Technology Review";
-		if (url.includes("gartner.com")) return "Gartner";
-		if (url.includes("mckinsey.com")) return "McKinsey & Company";
-		if (url.includes("forrester.com")) return "Forrester";
-		if (url.includes("idc.com")) return "IDC";
-		if (url.includes("cncf.io")) return "CNCF";
-		if (url.includes("mlcommons.org") || url.includes("mlperf"))
-			return "MLCommons";
-		if (url.includes("arxiv.org")) return "arXiv";
-
-		// Try to extract from URL
+		let source: URL;
 		try {
-			const parsed = new URL(config.url);
-			return parsed.hostname.replace("www.", "").split(".")[0];
+			source = new URL(config.url);
 		} catch {
 			return "Unknown";
 		}
+		if (source.protocol !== "https:" && source.protocol !== "http:")
+			return "Unknown";
+		const hostname = source.hostname.replace(/\.$/, "");
+		const matchesHost = (domain: string) =>
+			hostname === domain || hostname.endsWith(`.${domain}`);
+		const firstPathSegment = source.pathname.toLowerCase().split("/")[1];
+		if (hostname === "github.com") {
+			if (firstPathSegment === "mlcommons") return "MLCommons";
+			if (firstPathSegment === "llmperf") return "LLMPerf";
+			if (firstPathSegment === "google-gemini") return "Google";
+		}
+		if (matchesHost("amazon.com")) return "Amazon Web Services";
+		if (
+			matchesHost("google.com") ||
+			matchesHost("deepmind.com") ||
+			matchesHost("blog.google") ||
+			matchesHost("research.google") ||
+			matchesHost("deepmind.google")
+		)
+			return "Google";
+		if (
+			matchesHost("azure.microsoft.com") ||
+			matchesHost("devblogs.microsoft.com") ||
+			(matchesHost("microsoft.com") && firstPathSegment === "research")
+		)
+			return "Microsoft";
+		if (matchesHost("cloudflare.com")) return "Cloudflare";
+		if (matchesHost("nvidia.com")) return "NVIDIA";
+		if (matchesHost("github.com") || matchesHost("github.blog"))
+			return "GitHub";
+		if (matchesHost("anthropic.com")) return "Anthropic";
+		if (matchesHost("openai.com")) return "OpenAI";
+		if (matchesHost("ai.facebook.com") || matchesHost("engineering.fb.com"))
+			return "Meta";
+		if (matchesHost("mistral.ai")) return "Mistral AI";
+		if (matchesHost("cohere.com")) return "Cohere";
+		if (matchesHost("x.ai")) return "xAI";
+		if (matchesHost("deepseek.com")) return "DeepSeek";
+		if (matchesHost("ollama.com")) return "Ollama";
+		if (matchesHost("perplexity.ai")) return "Perplexity";
+		if (matchesHost("huggingface.co")) return "Hugging Face";
+		if (matchesHost("thinkingmachines.ai")) return "Thinking Machines Lab";
+		if (matchesHost("transluce.org")) return "Transluce";
+		if (matchesHost("timaeus.co")) return "Timaeus";
+		if (matchesHost("goodfire.ai")) return "Goodfire";
+		if (matchesHost("far.ai")) return "FAR.AI";
+		if (matchesHost("eleuther.ai")) return "EleutherAI";
+		if (matchesHost("langchain.com")) return "LangChain";
+		if (matchesHost("supabase.com")) return "Supabase";
+		if (matchesHost("weaviate.io")) return "Weaviate";
+		if (matchesHost("pinecone.io")) return "Pinecone";
+		if (matchesHost("dagster.io")) return "Dagster";
+		if (matchesHost("cursor.com")) return "Cursor";
+		if (matchesHost("windsurf.com")) return "Windsurf/Codeium";
+		if (matchesHost("zed.dev")) return "Zed Industries";
+		if (matchesHost("jetbrains.com")) return "JetBrains";
+		if (matchesHost("apple.com")) return "Apple";
+		if (matchesHost("visualstudio.com")) return "Microsoft Visual Studio";
+		if (matchesHost("havoptic.com")) return "Havoptic";
+		if (matchesHost("agenticindex.io")) return "Agentic Index";
+		if (matchesHost("devagentradar.com")) return "DevAgentRadar";
+		if (matchesHost("simonwillison.net")) return "Simon Willison";
+		if (matchesHost("lemire.me")) return "Daniel Lemire";
+		if (matchesHost("hamel.dev")) return "Hamel Husain";
+		if (matchesHost("lilianweng.github.io")) return "Lilian Weng";
+		if (matchesHost("interconnected.org")) return "Matt Webb";
+		if (matchesHost("allenai.org")) return "Allen Institute for AI";
+		if (matchesHost("mila.quebec")) return "Mila Quebec AI Institute";
+		if (matchesHost("bair.berkeley.edu")) return "Berkeley AI Research";
+		if (matchesHost("hai.stanford.edu") || matchesHost("ai.stanford.edu"))
+			return "Stanford University";
+		if (matchesHost("aisi.gov.uk")) return "UK AI Security Institute";
+		if (matchesHost("turing.ac.uk")) return "Alan Turing Institute";
+		if (matchesHost("technologyreview.com")) return "MIT Technology Review";
+		if (matchesHost("gartner.com")) return "Gartner";
+		if (matchesHost("mckinsey.com")) return "McKinsey & Company";
+		if (matchesHost("forrester.com")) return "Forrester";
+		if (matchesHost("idc.com")) return "IDC";
+		if (matchesHost("cncf.io")) return "CNCF";
+		if (matchesHost("mlcommons.org")) return "MLCommons";
+		if (matchesHost("arxiv.org")) return "arXiv";
+		return hostname.replace(/^www\./, "").split(".")[0];
 	}
 
 	/**

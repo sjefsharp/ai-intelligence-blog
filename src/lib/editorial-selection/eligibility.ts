@@ -29,13 +29,14 @@ import type {
 	ConsolidatedClaim,
 } from "../fact-dossier/schema.js";
 import type { HistoricalRelationship } from "../historical-regression/schema.js";
-import type { OmissionReviewReport } from "../omission-review/types.js";
+import type { EditorialOmissionEvidence as OmissionReviewReport } from "./omission-evidence.js";
 import {
 	type EditorialEligibility,
 	type EditorialEligibilityState,
 	type EvidenceSufficiency,
 } from "./schema.js";
 import { normalizeStatement, normalizeUrl } from "./similarity.js";
+import { isBlockingOmissionGap } from "../omission-review/coverage-policy.js";
 
 /** Classifications that can support a material claim without independent verification. */
 const STRONG_CLASSIFICATIONS = new Set([
@@ -58,6 +59,8 @@ export interface EligibilityContext {
 	allCandidates: CanonicalCandidate[];
 	/** Historical regression relationships keyed by candidate identifier. */
 	historicalRelationships: Map<string, HistoricalRelationship>;
+	/** The history report identifies gaps that prevent a reliable catch-up decision. */
+	historyHasGaps: boolean;
 	/** Omission review report for the edition, when available. */
 	omissionReview: OmissionReviewReport | null;
 }
@@ -205,7 +208,7 @@ export function collectOmissionReviewFlags(
 	}
 
 	const blockingGaps = report.remainingCoverageGaps.filter(
-		(gap) => gap.significance === "critical" || gap.significance === "high",
+		isBlockingOmissionGap,
 	);
 	if (blockingGaps.length > 0) {
 		flags.push(
@@ -225,6 +228,18 @@ export function evaluateEligibility(
 	candidate: CanonicalCandidate,
 	context: EligibilityContext,
 ): EditorialEligibility {
+	return evaluateWithDuplicates(
+		candidate,
+		context,
+		detectDuplicates(context.allCandidates),
+	);
+}
+
+function evaluateWithDuplicates(
+	candidate: CanonicalCandidate,
+	context: EligibilityContext,
+	duplicates: ReadonlyMap<string, string>,
+): EditorialEligibility {
 	const temporalStatus = candidate.temporalEligibility.status;
 	const evidenceSufficiency = computeEvidenceSufficiency(candidate);
 	const blocking = hasBlockingUncertainty(candidate);
@@ -236,9 +251,7 @@ export function evaluateEligibility(
 		candidate.candidateId,
 		context.omissionReview,
 	);
-	const duplicateOf = detectDuplicates(context.allCandidates).get(
-		candidate.candidateId,
-	);
+	const duplicateOf = duplicates.get(candidate.candidateId);
 
 	const reasons: string[] = [];
 	const traceableTo = [
@@ -267,6 +280,11 @@ export function evaluateEligibility(
 		state = "INELIGIBLE_EVIDENCE";
 		reasons.push(
 			"No claim reaches adequate evidence sufficiency; material claims rest on inference, speculation or unverified assertions.",
+		);
+	} else if (temporalStatus === "CATCH_UP" && context.historyHasGaps) {
+		state = "INELIGIBLE_TEMPORAL";
+		reasons.push(
+			"Catch-up withheld because the historical comparison has missing evidence.",
 		);
 	} else if (temporalStatus === "CATCH_UP") {
 		state = "ELIGIBLE_CATCH_UP";
@@ -379,7 +397,7 @@ export function evaluateEligibilityForEdition(
 	for (const candidate of candidates) {
 		eligibility.set(
 			candidate.candidateId,
-			evaluateEligibility(candidate, fullContext),
+			evaluateWithDuplicates(candidate, fullContext, duplicates),
 		);
 	}
 	return { eligibility, duplicates };

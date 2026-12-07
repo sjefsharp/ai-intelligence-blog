@@ -490,20 +490,21 @@ export interface OmissionReviewReport {
 			| "CLAIM_REMOVED";
 		timestamp: string;
 	}[];
-	remainingCoverageGaps: {
-		type:
-			| "SOURCE_UNAVAILABLE"
-			| "DOMAIN_UNDERREPRESENTED"
-			| "RING_GAP"
-			| "MANDATORY_TOOL_MISSING"
-			| "STRATEGIC_RESEARCH_GAP"
-			| "LANGUAGE_GEOGRAPHIC_GAP";
-		description: string;
-		significance: "critical" | "high" | "medium" | "low";
-		affectedSources: string[];
-		affectedDomains: ResearchDomain[];
-		mitigation?: string;
-	}[];
+	remainingCoverageGaps: (Pick<
+		CoverageGapReport,
+		| "type"
+		| "description"
+		| "significance"
+		| "affectedSources"
+		| "affectedDomains"
+		| "mitigation"
+	> &
+		Partial<
+			Pick<
+				CoverageGapReport,
+				"gapId" | "discoveredAt" | "blockingReviewCompleteness"
+			>
+		>)[];
 	finalDossierVersion: string;
 	executionTimestamps: {
 		startedAt: string;
@@ -526,7 +527,11 @@ export interface OmissionReviewReport {
 export interface OmissionReviewInput {
 	editionDate: string;
 	canonicalDossier: CanonicalFactDossier;
-	discoveryLedgerRecords: SourceMonitoringRecord[];
+	discoveryLedgerRecords: (Pick<
+		SourceMonitoringRecord,
+		"sourceId" | "rings" | "researchDomains" | "status"
+	> &
+		Partial<Pick<SourceMonitoringRecord, "sourceUrls">>)[];
 	sourceRegistry: Map<
 		string,
 		{
@@ -543,6 +548,10 @@ export interface OmissionReviewInput {
 		}
 	>;
 	previousEditionDossiers?: CanonicalFactDossier[];
+	historyLimitations?: ReadonlyArray<{
+		date: string;
+		status: "missing" | "invalid" | "unreadable";
+	}>;
 	reviewerId: string;
 	gitCommit?: string;
 }
@@ -550,6 +559,7 @@ export interface OmissionReviewInput {
 /** Result of omission review execution */
 export interface OmissionReviewResult {
 	report: OmissionReviewReport;
+	reportPath: string;
 	updatedDossier: CanonicalFactDossier;
 	addedCandidates: CanonicalCandidate[];
 	updatedCandidates: CanonicalCandidate[];

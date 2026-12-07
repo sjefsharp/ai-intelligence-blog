@@ -1235,6 +1235,47 @@ describe("Discovery Ledger — Core Functionality", () => {
 			expect(llmperf?.sourcesRegistered).toBe(1);
 		});
 
+		it.each([
+			["https://www.pinecone.io/blog/", "Pinecone"],
+			[
+				"https://example.test/reading-list?publisher=pinecone.io",
+				"example",
+			],
+			[
+				"https://example.test/reading-list?publisher=blog.google",
+				"example",
+			],
+			[
+				"https://github.com/google-gemini/gemini-cli/releases.atom",
+				"Google",
+			],
+			[
+				"https://devblogs.microsoft.com/visualstudio/search/feed/",
+				"Microsoft",
+			],
+		])(
+			"attributes %s to %s using the source identity",
+			async (url, organization) => {
+				const editionDate = "2024-11-10";
+				const execution = await ledger.startExecution(
+					editionDate,
+					[1],
+					["s1"],
+					"1.0.0",
+				);
+				const record = ledger.recordSourceMonitoring(
+					createMockSourceConfig({ sourceId: "s1", url }),
+					createMockRetrievalResult({ status: "CHECKED_NONE" }),
+					execution.executionId,
+					editionDate,
+					true,
+					1,
+					false,
+				);
+				expect(record.organization).toBe(organization);
+			},
+		);
+
 		it("calculates coverage by criticality level", async () => {
 			const editionDate = "2024-11-10";
 			const execution = await ledger.startExecution(

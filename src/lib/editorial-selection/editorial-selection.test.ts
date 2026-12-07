@@ -32,8 +32,22 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { existsSync, readFileSync, rmSync } from "fs";
+import {
+	existsSync,
+	readFileSync,
+	rmSync,
+	mkdirSync,
+	mkdtempSync,
+	writeFileSync,
+} from "fs";
 import { join } from "path";
+import { tmpdir } from "node:os";
+import { executeHistoricalRegression } from "../historical-regression/index.js";
+import {
+	resolveEditorialDependenciesWrapper,
+	validateSelectionCompletenessWrapper,
+} from "../workflow-orchestrator/phases/phase-d.js";
+import { executeEditorialSelection } from "./index.js";
 
 import {
 	DEFAULT_EDITORIAL_SELECTION_CONFIG,
@@ -196,6 +210,130 @@ describe("Editorial Selection — Temporal Eligibility Gate", () => {
 		const story = storyFor(result, "catch-up-older-development");
 		expect(story.decision).toBe("CATCH_UP_SELECTED");
 		expect(story.summary).toMatch(/catch-up/i);
+	});
+
+	it("holds back catch-up when history is missing but keeps verified in-window reporting", async () => {
+		const gap = "Edition 2025-01-08: no accessible historical records";
+		const catchUp = catchUpEdition();
+		const held = await run(catchUp, {
+			historicalRegression: {
+				...catchUp.historicalRegression!,
+				missingHistoricalEvidence: [gap],
+			},
+		});
+		expect(held.stories).toHaveLength(0);
+		expect(
+			assessmentOf(held, "catch-up-older-development").eligibility
+				.reasons,
+		).toContain(
+			"Catch-up withheld because the historical comparison has missing evidence.",
+		);
+		const current = originalReportingOlderEventEdition();
+		const selected = await run(current, {
+			historicalRegression: {
+				...current.historicalRegression!,
+				missingHistoricalEvidence: [gap],
+			},
+		});
+		expect(decisionOf(selected, "original-reporting-older-event")).toBe(
+			"SELECTED",
+		);
+	});
+
+	it("reads the persisted C05 history report at the D01 stage boundary", async () => {
+		const root = mkdtempSync(join(tmpdir(), "selection-stage-"));
+		const cwd = process.cwd();
+		try {
+			process.chdir(root);
+			const { dossier, omissionReview, editionDate } =
+				originalReportingOlderEventEdition();
+			const dataRoot = join(root, "isolated-data");
+			const dossierDir = join(dataRoot, "fact-dossiers");
+			mkdirSync(dossierDir, { recursive: true });
+			const dossierPath = join(dossierDir, `edition_${editionDate}.json`);
+			const omissionPath = join(dataRoot, "omission.json");
+			writeFileSync(dossierPath, JSON.stringify(dossier));
+			const limitedReview = {
+				...omissionReview,
+				remainingCoverageGaps: [
+					{
+						type: "SOURCE_UNAVAILABLE",
+						description: "Optional source unavailable",
+						significance: "high",
+						blockingReviewCompleteness: true,
+					},
+				],
+			};
+			writeFileSync(omissionPath, JSON.stringify(limitedReview));
+			const {
+				outputArtifacts: [history],
+			} = await executeHistoricalRegression({
+				editionDate,
+				"canonical-fact-dossier": dossierPath,
+			});
+			const stageInput = {
+				editionDate,
+				"canonical-fact-dossier": dossierPath,
+				"omission-review-report": omissionPath,
+				"historical-regression-report": history.path,
+			};
+			const result = await executeEditorialSelection(stageInput);
+			expect(result.outputArtifacts).toEqual([
+				{
+					artifactId: "editorial-selection-manifest",
+					path: expect.any(String),
+					required: true,
+				},
+			]);
+			const [artifact] = result.outputArtifacts;
+			const manifest = EditorialSelectionManifestSchema.parse(
+				JSON.parse(readFileSync(artifact.path, "utf8")),
+			);
+			expect(
+				manifest.stories.map(({ candidateId }) => candidateId),
+			).toEqual([fixtureCandidateId("original-reporting-older-event")]);
+			expect(manifest.caveats.join(" ")).toContain(
+				"could not access 7 historical record(s)",
+			);
+			expect(manifest.caveats).toContain(
+				"Broader research coverage was incomplete.",
+			);
+			expect(existsSync(join(root, "data"))).toBe(false);
+			writeFileSync(
+				omissionPath,
+				JSON.stringify({
+					...limitedReview,
+					newlyDiscoveredCandidates: [
+						{
+							id: "known-omission",
+							omissionClassification: "MATERIAL_OMISSION",
+							repairStatus: "UNRESOLVED",
+						},
+					],
+				}),
+			);
+			await expect(executeEditorialSelection(stageInput)).rejects.toThrow(
+				"Omission review has blocking coverage gaps",
+			);
+			writeFileSync(omissionPath, JSON.stringify(limitedReview));
+
+			const historyPayload = JSON.parse(
+				readFileSync(history.path, "utf8"),
+			);
+			writeFileSync(
+				history.path,
+				JSON.stringify({
+					...historyPayload,
+					missingHistoricalEvidence: [],
+				}),
+			);
+			await expect(executeEditorialSelection(stageInput)).rejects.toThrow(
+				"Historical regression report hash mismatch",
+			);
+		} finally {
+			process.chdir(cwd);
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -588,6 +726,122 @@ describe("Editorial Selection — Decision Consistency", () => {
 // ============================================================================
 
 describe("Editorial Selection — Manifest Contract", () => {
+	it("hands off the checked quiet-day manifest without clearing caveats or promoting stories", async () => {
+		const root = mkdtempSync(join(tmpdir(), "selection-handoff-"));
+		try {
+			const fixture = vendorProductivityClaimEdition();
+			const { manifest } = await run(fixture);
+			expect(manifest.readinessStatus).toBe("READY_WITH_CAVEATS");
+			expect(manifest.stories).toEqual([]);
+			const path = join(root, "selection.json");
+			const input = {
+				editionDate: fixture.editionDate,
+				"editorial-selection-manifest": path,
+			};
+			const bytes = JSON.stringify(manifest);
+			writeFileSync(path, bytes);
+			const result = await resolveEditorialDependenciesWrapper(input);
+			expect(result.outputArtifacts).toEqual([
+				{
+					artifactId: "resolved-editorial-manifest",
+					path: expect.stringMatching(/_resolved_.*\.json$/),
+					required: true,
+				},
+			]);
+			const output = result.outputArtifacts[0].path;
+			expect(readFileSync(output, "utf8")).toBe(bytes);
+			expect(readFileSync(path, "utf8")).toBe(bytes);
+			await expect(
+				resolveEditorialDependenciesWrapper(input),
+			).resolves.toEqual(result);
+
+			writeFileSync(
+				path,
+				JSON.stringify({ ...manifest, caveats: ["changed"] }),
+			);
+			await expect(
+				resolveEditorialDependenciesWrapper(input),
+			).rejects.toThrow("Editorial selection manifest hash mismatch");
+			writeFileSync(path, bytes);
+			await expect(
+				resolveEditorialDependenciesWrapper({
+					...input,
+					editionDate: "2026-01-01",
+				}),
+			).rejects.toThrow("belongs to another edition");
+			const blocked = {
+				...manifest,
+				readinessStatus: "BLOCKED" as const,
+			};
+			blocked.contentHash = computeManifestContentHash(blocked);
+			writeFileSync(path, JSON.stringify(blocked));
+			await expect(
+				resolveEditorialDependenciesWrapper(input),
+			).rejects.toThrow("blocking editorial decision");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("validates exact D02 artifacts without requiring a story on a quiet day", async () => {
+		const root = mkdtempSync(join(tmpdir(), "selection-validation-"));
+		try {
+			const manifestPath = join(root, "selection.json");
+			const dossierPath = join(root, "dossier.json");
+			for (const fixture of [
+				vendorProductivityClaimEdition(),
+				quietDayEdition(),
+			]) {
+				const { manifest } = await run(fixture);
+				expect(manifest.stories).toHaveLength(
+					fixture.dossier.candidates.length === 1 ? 0 : 2,
+				);
+				writeFileSync(manifestPath, JSON.stringify(manifest));
+				writeFileSync(dossierPath, JSON.stringify(fixture.dossier));
+				const stageInput = {
+					editionDate: fixture.editionDate,
+					"editorial-selection-manifest": manifestPath,
+					"repaired-fact-dossier": dossierPath,
+				};
+				await expect(
+					validateSelectionCompletenessWrapper(stageInput),
+				).resolves.toMatchObject({
+					"selection-validation": {
+						validated: true,
+						storiesSelected: manifest.stories.length,
+					},
+					outputArtifacts: [
+						{
+							artifactId: "selection-validation",
+							path: "memory://selection-validation",
+							required: true,
+						},
+					],
+				});
+				if (manifest.stories.length > 0) {
+					const truncated = { ...manifest, stories: [] };
+					truncated.contentHash =
+						computeManifestContentHash(truncated);
+					writeFileSync(manifestPath, JSON.stringify(truncated));
+					await expect(
+						validateSelectionCompletenessWrapper(stageInput),
+					).rejects.toThrow(
+						"does not account for every selected candidate",
+					);
+				}
+				writeFileSync(
+					manifestPath,
+					JSON.stringify({ ...manifest, caveats: ["changed"] }),
+				);
+				await expect(
+					validateSelectionCompletenessWrapper(stageInput),
+				).rejects.toThrow("Editorial selection manifest hash mismatch");
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("produces a manifest that validates against the Zod schema", async () => {
 		const result = await run(combinedEdition());
 		const parsed = EditorialSelectionManifestSchema.safeParse(

@@ -447,15 +447,21 @@ export const AcceptanceReportSchema = z.strictObject({
 	/** Artifact identifiers and hashes. */
 	artifactHashes: z.record(z.string(), z.string()),
 	/** Fact dossier reference. */
-	factDossierReference: z.strictObject({
-		dossierId: z.string().regex(ACCEPTANCE_ID_PATTERNS.factDossier),
-		contentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-	}),
+	factDossierReference: z
+		.strictObject({
+			dossierId: z.string().regex(ACCEPTANCE_ID_PATTERNS.factDossier),
+			contentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+		})
+		.optional(),
 	/** Editorial manifest reference. */
-	editorialManifestReference: z.strictObject({
-		manifestId: z.string().regex(ACCEPTANCE_ID_PATTERNS.editorialManifest),
-		contentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-	}),
+	editorialManifestReference: z
+		.strictObject({
+			manifestId: z
+				.string()
+				.regex(ACCEPTANCE_ID_PATTERNS.editorialManifest),
+			contentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+		})
+		.optional(),
 	/** Critical and major defects. */
 	criticalAndMajorDefects: z.array(AcceptanceDefectSchema),
 	/** Unverified requirements. */

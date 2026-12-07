@@ -30,6 +30,10 @@ import type {
 	HistoricalRelationship,
 	HistoricalRelationshipClassification,
 } from "../historical-regression/schema.js";
+import { COVERAGE_LIMITATION } from "../omission-review/coverage-policy.js";
+
+export const NL_COVERAGE_NOTICE =
+	"**Onderzoeksdekking is onvolledig.** Deze editie geeft geen volledig overzicht. In de [Research Audit](research-audit.md) staat wat we niet konden controleren.";
 
 /**
  * Story composition context loaded from upstream artifacts
@@ -68,6 +72,8 @@ export function generateNewsletterMarkdown(
 ): string {
 	const { editionDate, editionWindow, stories } = input;
 	const dateFormatted = formatDutchDate(editionDate);
+	const limitedCoverage =
+		input.editorialManifest.caveats.includes(COVERAGE_LIMITATION);
 
 	const lines: string[] = [
 		`# AI Intelligence — ${dateFormatted}`,
@@ -76,6 +82,7 @@ export function generateNewsletterMarkdown(
 		"",
 		generateIntroduction(editionDate, editionWindow, stories),
 		"",
+		...(limitedCoverage ? [NL_COVERAGE_NOTICE, ""] : []),
 		"---",
 		"",
 		"## Verhalen",

@@ -26,7 +26,11 @@ import type {
 	HistoricalRegressionReport,
 	HistoricalRelationship,
 } from "../historical-regression/schema.js";
-import type { OmissionReviewReport } from "../omission-review/types.js";
+import type { EditorialOmissionEvidence as OmissionReviewReport } from "./omission-evidence.js";
+import {
+	COVERAGE_LIMITATION,
+	hasBroaderCoverageLimitation,
+} from "../omission-review/coverage-policy.js";
 import {
 	buildWeightingAssumptions,
 	DEFAULT_EDITORIAL_SELECTION_CONFIG,
@@ -202,6 +206,8 @@ async function runEditorialSelection(
 	const eligibilityContext: EligibilityContext = {
 		allCandidates: dossier.candidates,
 		historicalRelationships,
+		historyHasGaps:
+			!!historicalRegression?.missingHistoricalEvidence.length,
 		omissionReview,
 	};
 	const { eligibility } = evaluateEligibilityForEdition(
@@ -506,6 +512,9 @@ function buildCaveats(
 		caveats.push(
 			`Omission review recorded ${omissionReview.remainingCoverageGaps.length} remaining coverage gap(s).`,
 		);
+	}
+	if (omissionReview && hasBroaderCoverageLimitation(omissionReview)) {
+		caveats.push(COVERAGE_LIMITATION);
 	}
 
 	if (

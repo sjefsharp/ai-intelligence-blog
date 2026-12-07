@@ -32,6 +32,7 @@ import {
 	type LLMClientConfig,
 } from "../free-llm-client.js";
 import { computeContentHash } from "./metadata.js";
+import { describeQuietEdition } from "./english-quiet-edition.js";
 import { compareEnglishStrings } from "../string-order.js";
 
 /**
@@ -295,6 +296,17 @@ export async function generateEnglishArticleMarkdown(
 		};
 	}
 
+	if (stories.length === 0) {
+		return finish([
+			{
+				type: "lead",
+				content: describeQuietEdition(input.editorialManifest),
+				claimIds: [],
+				sourceIds: [],
+			},
+		]);
+	}
+
 	// Initialize LLM client
 	const llmClient = createFreeLLMClient(getDefaultLLMConfig());
 
@@ -345,18 +357,25 @@ export async function generateEnglishArticleMarkdown(
 		);
 		completedSegments.push(crosslinkSegment);
 
-		// Assemble final markdown
-		const markdown = assembleMarkdown(
-			editionDate,
-			editionWindow,
-			completedSegments,
+		return finish(completedSegments);
+	} catch (error) {
+		errors.push(
+			`${error instanceof Error ? error.message : String(error)}`,
 		);
+		throw error;
+	}
+
+	function finish(
+		segments: ArticleSegment[],
+	): EnglishArticleGenerationResult {
+		// Assemble final markdown
+		const markdown = assembleMarkdown(editionDate, editionWindow, segments);
 
 		// Validate output
 		const outputValidation = validateEnglishArticleOutput(markdown, input);
 
 		// Build traceability
-		const traceability = buildTraceability(completedSegments, stories);
+		const traceability = buildTraceability(segments, stories);
 
 		// Compute metadata
 		const wordCount = countWords(markdown);
@@ -371,17 +390,12 @@ export async function generateEnglishArticleMarkdown(
 				artifactId,
 				readingTimeMinutes,
 				wordCount,
-				segmentCount: completedSegments.length,
+				segmentCount: segments.length,
 				storiesCovered: stories.length,
 			},
 			traceability,
 			validation: outputValidation,
 		};
-	} catch (error) {
-		errors.push(
-			`${error instanceof Error ? error.message : String(error)}`,
-		);
-		throw error;
 	}
 }
 
@@ -398,16 +412,7 @@ async function generateLeadArticle(
 		cacheHits: number;
 	},
 ): Promise<ArticleSegment> {
-	const { editionDate, editionWindow, stories, editorialManifest } = input;
-
-	if (stories.length === 0) {
-		return {
-			type: "lead",
-			content: generateEmptyLead(editionDate, editionWindow),
-			claimIds: [],
-			sourceIds: [],
-		};
-	}
+	const { editionWindow, stories, editorialManifest } = input;
 
 	const leadStory = stories[0];
 	const leadCandidate = leadStory.candidate;
@@ -1178,15 +1183,4 @@ async function callLLMWithRetry(
 	}
 
 	return { content: response.content.trim(), cached: response.cached };
-}
-
-/**
- * Generate empty lead for editions with no stories
- */
-function generateEmptyLead(
-	editionDate: string,
-	editionWindow: { start: string; end: string; timezone: string },
-): string {
-	const windowStr = formatWindowEN(editionWindow);
-	return `This edition of **AI Intelligence** covers the past 24 hours (${windowStr}). No developments were selected that meet the materiality threshold for publication.`;
 }

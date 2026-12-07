@@ -45,10 +45,10 @@ export interface AcceptanceAggregationInput {
 	defects: AcceptanceDefect[];
 	evidenceReferences: string[];
 	artifactHashes: Record<string, string>;
-	factDossierId: string;
-	factDossierHash: string;
-	editorialManifestId: string;
-	editorialManifestHash: string;
+	factDossierId?: string;
+	factDossierHash?: string;
+	editorialManifestId?: string;
+	editorialManifestHash?: string;
 	reportingInterval: {
 		start: string;
 		end: string;
@@ -324,6 +324,17 @@ export function aggregateAcceptanceDecision(
 	// ============================================================================
 
 	// Rule 9: Existing lifecycle transition conditions are satisfied
+	if (
+		!input.factDossierId ||
+		!input.factDossierHash ||
+		!input.editorialManifestId ||
+		!input.editorialManifestHash
+	) {
+		const reason =
+			"Acceptance is not bound to a verified fact dossier and editorial selection manifest.";
+		unverifiedConditions.push(reason);
+		blockingConditions.push(reason);
+	}
 	if (currentLifecycleStatus !== "READY_FOR_VALIDATION") {
 		blockingConditions.push(
 			`Edition is in ${currentLifecycleStatus} state, not READY_FOR_VALIDATION.`,

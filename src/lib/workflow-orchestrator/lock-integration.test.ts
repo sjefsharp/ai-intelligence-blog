@@ -75,6 +75,22 @@ function markPredecessorStagesSucceeded(
 	}
 }
 
+async function writeOutputFixtures(
+	stage: NonNullable<ReturnType<typeof getStageById>>,
+) {
+	return Promise.all(
+		stage.outputContract.producedArtifacts.map(async (artifact) => {
+			if (artifact.path.startsWith("memory://")) return artifact;
+			const path = join(root, `fixture-${artifact.artifactId}.json`);
+			await writeFile(
+				path,
+				JSON.stringify({ fixture: artifact.artifactId }),
+			);
+			return { ...artifact, path };
+		}),
+	);
+}
+
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "workflow-lock-integration-"));
 	process.chdir(root);
@@ -884,16 +900,32 @@ it("rejects an artifact replaced by a symlink during output hashing", async () =
 		}
 		return stats;
 	});
-	let result;
 	try {
-		result = await engine.executeStage(acquireStage);
+		await expect(engine.executeStage(acquireStage)).rejects.toThrow(
+			"Output validation failed for workflow-lock: artifact could not be hashed",
+		);
 	} finally {
 		lstatSpy.mockRestore();
 	}
 
 	expect(replaced).toBe(true);
-	expect(result.outputHashes["workflow-lock"]).toBeUndefined();
 	expect((await fs.lstat(snapshotPath)).isSymbolicLink()).toBe(true);
+	const stored = JSON.parse(
+		await readFile(
+			join(
+				root,
+				"manifests",
+				`${editionId}_${manifest.manifestId.slice(0, 8)}.json`,
+			),
+			"utf8",
+		),
+	);
+	expect(stored.stages).toContainEqual(
+		expect.objectContaining({
+			stageId: acquireStage.stageId,
+			state: "FAILED",
+		}),
+	);
 });
 
 it("persists a stage-local fenced write before H05 releases the lock", async () => {
@@ -1152,8 +1184,9 @@ it("runs G03 without pre-existing optional knowledge registers", async () => {
 	vi.spyOn(internals, "loadStageModule").mockResolvedValue({
 		[stage.entryPoint]: async (input: Record<string, unknown>) => {
 			dispatchedInput = input;
+			const outputArtifacts = await writeOutputFixtures(stage);
 			return {
-				outputArtifacts: stage.outputContract.producedArtifacts,
+				outputArtifacts,
 				resourcesUsed: {},
 				validationResults: [],
 			};
@@ -1262,8 +1295,9 @@ it("binds artifacts from successful optional knowledge stages", async () => {
 	vi.spyOn(internals, "loadStageModule").mockResolvedValue({
 		[stage.entryPoint]: async (input: Record<string, unknown>) => {
 			dispatchedInput = input;
+			const outputArtifacts = await writeOutputFixtures(stage);
 			return {
-				outputArtifacts: stage.outputContract.producedArtifacts,
+				outputArtifacts,
 				resourcesUsed: {},
 				validationResults: [],
 			};
@@ -1549,7 +1583,7 @@ const predecessorOutputFixtureData = {
 	englishListening: [
 		"wfs_e04_generate_en_listening",
 		"english-listening",
-		`editions/edition_${editionDate}/derivatives/english-listening/narrative.md`,
+		`editions/edition_${editionDate}/derivatives/english-listening/listening.md`,
 	],
 	publicationValidationReport: [
 		"wfs_e06_validate_publication_artifacts",
@@ -1639,8 +1673,14 @@ const validationStageInputCases: ValidationStageInputCase[] = [
 	{
 		stageLabel: "E02b",
 		stageId: "wfs_e02b_generate_research_audit",
-		predecessorFixtureKeys: resolvedSelectionFixtureKeys,
-		expectedInputs: resolvedSelectionExpectedInputs,
+		predecessorFixtureKeys: [
+			...resolvedSelectionFixtureKeys,
+			"omissionReview",
+		],
+		expectedInputs: [
+			...resolvedSelectionExpectedInputs,
+			{ artifactId: "omission-review-report" },
+		],
 	},
 	{
 		stageLabel: "E03",
@@ -1681,8 +1721,12 @@ const validationStageInputCases: ValidationStageInputCase[] = [
 			"researchAudit",
 			"englishArticles",
 			"englishListening",
+			"repairedFactDossier",
+			"resolvedEditorialManifest",
 		],
 		expectedInputs: [
+			{ artifactId: "repaired-fact-dossier" },
+			{ artifactId: "resolved-editorial-manifest" },
 			{
 				artifactId: "research-audit-md",
 				path: `editions/edition_${editionDate}/canonical/research-audit.md`,
@@ -2115,7 +2159,7 @@ it("binds predecessor files inside a declared directory input", async () => {
 	};
 	vi.spyOn(internals, "loadStageModule").mockResolvedValue({
 		[stage.entryPoint]: async () => ({
-			outputArtifacts: stage.outputContract.producedArtifacts,
+			outputArtifacts: await writeOutputFixtures(stage),
 			resourcesUsed: {},
 			validationResults: [],
 		}),

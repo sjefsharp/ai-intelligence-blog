@@ -59,9 +59,14 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadKnowledgeContinuityEvidence } from "./knowledge-continuity-evidence.js";
+import { executeHistoricalRegression } from "../historical-regression/index.js";
+import { executeEditorialSelection } from "../editorial-selection/index.js";
+import { EditorialSelectionManifestSchema } from "../editorial-selection/schema.js";
+import { originalReportingOlderEventEdition } from "../editorial-selection/fixtures.js";
 
 import {
 	PUBLICATION_ACCEPTANCE_SCHEMA_VERSION,
@@ -912,6 +917,23 @@ describe("Publication Acceptance Authority — Evaluator", () => {
 		expect(decision.decisionStatus).toBe("INCOMPLETE");
 	});
 
+	it("refuses deployment without the selection reference even when every gate passes", () => {
+		const { report } = evaluateAcceptance(
+			createPassingEvaluationInput({
+				editorialManifestId: undefined,
+				editorialManifestHash: undefined,
+			}),
+		);
+		expect(
+			report.gateResults
+				.filter((gate) => gate.mandatory)
+				.every((gate) => gate.status === "PASS"),
+		).toBe(true);
+		expect(report.overallDecision).toBe("INCOMPLETE");
+		expect(report.deploymentEligible).toBe(false);
+		expect(report.editorialManifestReference).toBeUndefined();
+	});
+
 	it("produces report with all required sections", () => {
 		const input = createPassingEvaluationInput();
 		const { report } = evaluateAcceptance(input);
@@ -1069,6 +1091,48 @@ describe("Publication Acceptance Authority — Report Generator", () => {
 		}
 	});
 
+	it.each(["EXECUTE", "RESUME"])(
+		"does not report completed acceptance in %s when evidence cannot be written",
+		async (mode) => {
+			const { spawnSync } = await import("node:child_process");
+			const testRoot = mkdtempSync(
+				join(tmpdir(), "acceptance-write-failure-"),
+			);
+			const outputDir = join(testRoot, "not-a-directory");
+			writeFileSync(outputDir, "occupied\n");
+			try {
+				const result = spawnSync(
+					"pnpm",
+					[
+						"exec",
+						"tsx",
+						"scripts/run-acceptance.ts",
+						"--edition",
+						EDITION_DATE,
+						"--mode",
+						mode,
+						"--output-dir",
+						outputDir,
+					],
+					{ cwd: PROJECT_ROOT, encoding: "utf-8", timeout: 30_000 },
+				);
+				expect(result.error).toBeUndefined();
+				expect(result.stdout).toContain("Evaluating acceptance gates");
+				expect(result.stderr).toMatch(
+					/Failed to persist acceptance.*EEXIST/,
+				);
+				expect(result.status).toBe(1);
+				expect(result.stdout).not.toContain(
+					"ACCEPTANCE EVALUATION SUMMARY",
+				);
+				expect(readFileSync(outputDir, "utf-8")).toBe("occupied\n");
+			} finally {
+				rmSync(testRoot, { recursive: true, force: true });
+			}
+		},
+		30_000,
+	);
+
 	it("prints the persisted report hash from the acceptance CLI", async () => {
 		const { spawnSync } = await import("node:child_process");
 		const testRoot = mkdtempSync(
@@ -1140,6 +1204,275 @@ describe("Publication Acceptance Authority — Report Generator", () => {
 			});
 		}
 	}, 30_000);
+
+	it("accepts disclosed missing history but refuses a changed on-disk report", async () => {
+		const { spawnSync } = await import("node:child_process");
+		const { NL_COVERAGE_NOTICE } =
+			await import("../publication/newsletter-generator.js");
+		const root = mkdtempSync(join(tmpdir(), "acceptance-history-"));
+		try {
+			const { editionDate, dossier, omissionReview } =
+				originalReportingOlderEventEdition();
+			const dossierDir = join(root, "fact-dossiers");
+			mkdirSync(dossierDir);
+			const dossierPath = join(dossierDir, `edition_${editionDate}.json`);
+			const omissionPath = join(root, "omission.json");
+			writeFileSync(dossierPath, JSON.stringify(dossier));
+			writeFileSync(
+				omissionPath,
+				JSON.stringify({
+					...omissionReview,
+					remainingCoverageGaps: [
+						{
+							type: "SOURCE_UNAVAILABLE",
+							description: "Optional source unavailable",
+							significance: "high",
+						},
+					],
+				}),
+			);
+			const {
+				outputArtifacts: [history],
+			} = await executeHistoricalRegression({
+				editionDate,
+				"canonical-fact-dossier": dossierPath,
+			});
+			const {
+				outputArtifacts: [selection],
+			} = await executeEditorialSelection({
+				editionDate,
+				"canonical-fact-dossier": dossierPath,
+				"omission-review-report": omissionPath,
+				"historical-regression-report": history.path,
+			});
+			const stage = (
+				stageId: string,
+				artifact: {
+					artifactId: string;
+					path: string;
+					required: boolean;
+				},
+			) => ({
+				stageId,
+				state: "SUCCEEDED",
+				outputArtifacts: [artifact],
+				outputHashes: {
+					[artifact.artifactId]: `sha256:${createHash("sha256").update(readFileSync(artifact.path)).digest("hex")}`,
+				},
+			});
+			const workflowManifest = {
+				manifestId: "wfr_historyprobe",
+				requestedAt: "2025-01-15T06:00:00Z",
+				stages: [
+					{
+						stageId: "wfs_b06_validate_discovery_coverage",
+						state: "SUCCEEDED",
+					},
+					{
+						stageId: "wfs_b04_mandatory_coding_agent_monitoring",
+						state: "SUCCEEDED",
+					},
+					stage("wfs_c04_omission_review", {
+						artifactId: "omission-review-report",
+						path: omissionPath,
+						required: true,
+					}),
+					stage("wfs_c03_build_fact_dossier", {
+						artifactId: "canonical-fact-dossier",
+						path: dossierPath,
+						required: true,
+					}),
+					stage("wfs_c05_historical_regression", history),
+					stage("wfs_d01_editorial_selection", selection),
+				],
+			};
+			const newsletterPath = join(root, "publication.md");
+			const newsletter = (notice: string) =>
+				`# Newsletter\n\n## Inleiding\n\nFixture introduction.\n\n${notice}\n\n---\n\n## Verhalen\n`;
+			for (const scenario of [
+				"undisclosed",
+				"disclosed",
+				"tampered",
+			] as const) {
+				const changed = scenario !== "undisclosed";
+				if (changed) writeFileSync(history.path, "{}\n");
+				writeFileSync(
+					newsletterPath,
+					newsletter(
+						scenario === "undisclosed" ? "" : NL_COVERAGE_NOTICE,
+					),
+				);
+				const newsletterStage = stage(
+					"wfs_e01_generate_nl_newsletter",
+					{
+						artifactId: "newsletter-md",
+						path: newsletterPath,
+						required: true,
+					},
+				);
+				if (scenario === "tampered")
+					writeFileSync(
+						newsletterPath,
+						`${newsletter(NL_COVERAGE_NOTICE)}\nchanged\n`,
+					);
+				const outputDir = join(root, scenario);
+				mkdirSync(outputDir);
+				writeFileSync(
+					join(
+						outputDir,
+						`edition_${editionDate}_wfr_historyprobe.json`,
+					),
+					JSON.stringify({
+						...workflowManifest,
+						stages: [...workflowManifest.stages, newsletterStage],
+					}),
+				);
+				const result = spawnSync(
+					"pnpm",
+					[
+						"exec",
+						"tsx",
+						"scripts/run-acceptance.ts",
+						"--mode",
+						"VALIDATE",
+						"--edition",
+						editionDate,
+						"--output-dir",
+						outputDir,
+					],
+					{
+						cwd: PROJECT_ROOT,
+						encoding: "utf8",
+						timeout: 20_000,
+					},
+				);
+				expect(result.error).toBeUndefined();
+				const reports = readdirSync(outputDir).filter(
+					(file) => file.endsWith(".json") && file.includes("_acc_"),
+				);
+				expect(
+					reports,
+					`${result.stdout}\n${result.stderr}\nFiles: ${readdirSync(outputDir).join(", ")}`,
+				).toHaveLength(1);
+				const persisted = AcceptanceReportSchema.parse(
+					JSON.parse(
+						readFileSync(join(outputDir, reports[0]), "utf8"),
+					),
+				);
+				const selectionManifest =
+					EditorialSelectionManifestSchema.parse(
+						JSON.parse(readFileSync(selection.path, "utf8")),
+					);
+				expect(persisted.workflowRunId).toBe(
+					workflowManifest.manifestId,
+				);
+				expect(persisted.factDossierReference).toEqual({
+					dossierId: dossier.dossierId,
+					contentHash: dossier.contentHash,
+				});
+				expect(persisted.editorialManifestReference).toEqual({
+					manifestId: selectionManifest.manifestId,
+					contentHash: selectionManifest.contentHash,
+				});
+				expect(persisted.deploymentEligible).toBe(false);
+				const coverage = persisted.gateResults.find(
+					(entry) => entry.gateId === "gate_discovery_coverage",
+				);
+				if (scenario === "disclosed") {
+					expect(coverage).toMatchObject({
+						status: "PASS",
+						evidenceReferences: [omissionPath, newsletterPath],
+					});
+				} else {
+					expect(coverage).toMatchObject({
+						status: "FAIL",
+						blockingConditions: expect.arrayContaining([
+							"The Dutch newsletter does not disclose incomplete research coverage.",
+						]),
+					});
+				}
+				const gate = AcceptanceGateResultSchema.parse(
+					persisted.gateResults.find(
+						(entry: unknown) =>
+							AcceptanceGateResultSchema.safeParse(entry).data
+								?.gateId === "gate_historical_regression",
+					),
+				);
+				if (changed) {
+					expect(gate?.status).toBe("UNVERIFIED");
+				} else {
+					expect(gate?.status).toBe("PASS");
+					expect(gate?.residualUncertainty).toContain(
+						"previous coverage cannot be ruled out",
+					);
+					expect(gate?.evidenceReferences).toEqual([
+						history.path,
+						selection.path,
+					]);
+				}
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	}, 45_000);
+
+	it("does not pass audio acceptance from a succeeded stage without quality evidence", async () => {
+		const { spawnSync } = await import("node:child_process");
+		const root = mkdtempSync(join(tmpdir(), "acceptance-missing-audio-"));
+		const outputDir = join(
+			root,
+			"data",
+			"scheduler",
+			"runs",
+			`${EDITION_ID}_test`,
+		);
+		mkdirSync(outputDir, { recursive: true });
+		try {
+			writeFileSync(
+				join(outputDir, `${EDITION_ID}_wfr_probe.json`),
+				JSON.stringify({
+					manifestId: "wfr_probe0000000000",
+					requestedAt: "2025-01-15T05:30:00Z",
+					stages: [
+						{
+							stageId: "wfs_f02_audio_ag_evaluation",
+							state: "SUCCEEDED",
+							outputArtifacts: [],
+						},
+					],
+				}),
+			);
+			const result = spawnSync(
+				"pnpm",
+				[
+					"exec",
+					"tsx",
+					"scripts/run-acceptance.ts",
+					"--edition",
+					EDITION_DATE,
+					"--mode",
+					"VALIDATE",
+					"--output-dir",
+					outputDir,
+				],
+				{ cwd: PROJECT_ROOT, encoding: "utf8", timeout: 30_000 },
+			);
+			expect(result.error).toBeUndefined();
+			const reports = readdirSync(outputDir)
+				.map((name) =>
+					JSON.parse(readFileSync(join(outputDir, name), "utf8")),
+				)
+				.filter((value) => Array.isArray(value.gateResults));
+			expect(reports).toHaveLength(1);
+			const gate = reports[0].gateResults.find(
+				(entry: { gateId: string }) =>
+					entry.gateId === "gate_audio_first_quality",
+			);
+			expect(gate.status).toBe("UNVERIFIED");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	}, 45_000);
 
 	it("selects the newest workflow manifest by persisted request time", async () => {
 		const { spawnSync } = await import("node:child_process");
@@ -1225,11 +1558,14 @@ describe("Publication Acceptance Authority — Report Generator", () => {
 				return Array.isArray(persisted.gateResults);
 			});
 			expect(reportFilename).toBeDefined();
-			const persistedReport = JSON.parse(
-				readFileSync(join(outputDir, reportFilename!), "utf-8"),
-			) as {
-				gateResults: Array<{ gateId: string; status: string }>;
-			};
+			const persistedReport = AcceptanceReportSchema.parse(
+				JSON.parse(
+					readFileSync(join(outputDir, reportFilename!), "utf-8"),
+				),
+			);
+			expect(persistedReport.factDossierReference).toBeUndefined();
+			expect(persistedReport.editorialManifestReference).toBeUndefined();
+			expect(persistedReport.deploymentEligible).toBe(false);
 			expect(
 				persistedReport.gateResults.find(
 					(gate) => gate.gateId === "gate_temporal_integrity",

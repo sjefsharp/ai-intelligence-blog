@@ -20,6 +20,11 @@ const collectedItem = z.object({
 	publishedAt: z.string().optional(),
 	firstDisclosedAt: z.string().optional(),
 	retrievedAt: z.string().optional(),
+	eventDate: z.string().optional(),
+	lastModifiedAt: z.string().optional(),
+	ring: z.literal([1, 2, 3]).optional(),
+	researchDomains: z.array(z.string()).optional(),
+	subdomainTags: z.array(z.string()).optional(),
 	rawMetadata: z.unknown().optional(),
 });
 
@@ -31,6 +36,11 @@ const arxivObservation = z.looseObject({
 	researchDomains: z.array(z.string()).optional(),
 	subdomainTags: z.array(z.string()).optional(),
 	rawMetadata: z.looseObject({ arxivId: z.string().regex(/v[1-9]\d*$/) }),
+});
+const datedFeedObservation = z.looseObject({
+	publishedAt: z.iso.datetime({ offset: true }),
+	firstDisclosedAt: z.undefined().optional(),
+	rawMetadata: z.looseObject({ guid: z.string().min(1) }),
 });
 const collectionFields = new Set([
 	"sourceId",
@@ -82,13 +92,23 @@ function arxivPaperEvidence(raw: unknown, registry: SourceRegistry) {
 	};
 }
 
+function feedRecordWithoutPublicationTime(raw: unknown) {
+	const result = datedFeedObservation.safeParse(raw);
+	if (!result.success) return undefined;
+	const { publishedAt: _observedTime, ...identityAndContent } = result.data;
+	return identityAndContent;
+}
+
 export function readDistinctCollectedItems(
 	content: string,
 	registry: SourceRegistry,
 ) {
 	const observations = new Map<
 		string,
-		ReturnType<typeof readCollectedItem> & { sourceIds: Set<string> }
+		ReturnType<typeof readCollectedItem> & {
+			sourceIds: Set<string>;
+			publicationTimeConflict?: boolean;
+		}
 	>();
 	for (const [index, line] of content.split(/\r?\n/).entries()) {
 		if (!line.trim()) continue;
@@ -104,6 +124,26 @@ export function readDistinctCollectedItems(
 			continue;
 		}
 		if (isDeepStrictEqual(previous.raw, raw)) continue;
+		const source = registry.get(item.sourceId);
+		if (
+			source?.type === "rss" &&
+			source.status === "active" &&
+			previous.item.sourceId === item.sourceId
+		) {
+			const original = feedRecordWithoutPublicationTime(previous.raw);
+			const duplicate = feedRecordWithoutPublicationTime(raw);
+			if (
+				original &&
+				duplicate &&
+				isDeepStrictEqual(original, duplicate)
+			) {
+				// The feed supplied two dates for the same record. Retain the raw
+				// observations but do not use either date for eligibility.
+				previous.item = { ...previous.item, publishedAt: undefined };
+				previous.publicationTimeConflict = true;
+				continue;
+			}
+		}
 		const currentEvidence = arxivPaperEvidence(raw, registry);
 		const previousEvidence = arxivPaperEvidence(previous.raw, registry);
 		if (
@@ -128,15 +168,18 @@ export function readDistinctCollectedItems(
 			});
 		}
 	}
-	return [...observations.values()].map(({ item, sourceIds }) => ({
-		...item,
-		sourceIds: [...sourceIds].sort((left, right) =>
-			left.localeCompare(right, "en"),
-		),
-	}));
+	return [...observations.values()].map(
+		({ item, sourceIds, publicationTimeConflict }) => ({
+			...item,
+			publicationTimeConflict,
+			sourceIds: [...sourceIds].sort((left, right) =>
+				left.localeCompare(right, "en"),
+			),
+		}),
+	);
 }
 
-function classifyCandidate(
+export function classifyCandidate(
 	item: ReturnType<typeof readDistinctCollectedItems>[number],
 	context: { edition: EditionContext; registry: SourceRegistry },
 ) {
@@ -169,7 +212,9 @@ function classifyCandidate(
 		status: "proposed",
 		temporalEligibility: {
 			status: deriveTemporalEligibilityStatus(noveltyClassification),
-			rationale: noveltyClassification.reasoning,
+			rationale: item.publicationTimeConflict
+				? "The feed reports conflicting publication timestamps for the same item."
+				: noveltyClassification.reasoning,
 			noveltyClassification,
 			editionBoundary: {
 				start: edition.reportingWindow.startZoned,

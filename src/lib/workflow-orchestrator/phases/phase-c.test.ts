@@ -67,6 +67,39 @@ it("classifies a repeated discovery record only once", async () => {
 	]);
 });
 
+it("keeps a conflicting RSS timestamp out of the brief without dropping other candidates", async () => {
+	const article = {
+		...discovery,
+		sourceId: "openai-news",
+		url: "https://openai.com/index/fixture-article/",
+		rawMetadata: { guid: "https://openai.com/index/fixture-article/" },
+	};
+	const discrepancy = { ...article, publishedAt: "2026-03-29T04:30:00Z" };
+	const other = { ...discovery, id: "independent-item" };
+	for (const rows of [
+		[article, discrepancy, other],
+		[discrepancy, article, other],
+	]) {
+		await classifyRows(rows.map((item) => JSON.stringify(item)));
+		const candidates = (await readFile(candidatePath, "utf8"))
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(
+			candidates.map(({ discoveryId, temporalEligibility }) => [
+				discoveryId,
+				temporalEligibility.status,
+			]),
+		).toEqual([
+			[article.id, "TIME_UNVERIFIED"],
+			[other.id, "NEW_PASS"],
+		]);
+		expect(candidates[0].temporalEligibility).not.toHaveProperty(
+			"publicationTimestampUsed",
+		);
+	}
+});
+
 const arxivDiscovery = {
 	...discovery,
 	id: "arxiv_2603.12345v1",

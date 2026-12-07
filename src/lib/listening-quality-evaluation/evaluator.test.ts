@@ -26,6 +26,9 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	evaluateAudioQualityWrapper,
 	evaluateListeningQualityWrapper,
@@ -1128,6 +1131,168 @@ Vandaag geen ontwikkelingen.
 });
 
 describe("Listening Quality Workflow Wrapper", () => {
+	it("binds an audio evaluation to the persisted listening artifact and rejects tampering", async () => {
+		const root = await mkdtemp(join(tmpdir(), "audio-input-"));
+		try {
+			const { writeFile } = await import("node:fs/promises");
+			const { createHash } = await import("node:crypto");
+			const factDossier = createMockDossier();
+			const markdown = "# Luistereditie\n\nEen testverhaal.";
+			const listening = join(root, "listening.md");
+			await writeFile(listening, markdown);
+			await writeFile(
+				`${listening}.meta.json`,
+				JSON.stringify({
+					...createMockPublicationMetadata(),
+					contentHash: `sha256:${createHash("sha256").update(markdown).digest("hex")}`,
+				}),
+			);
+			const input = {
+				editionDate: factDossier.editionDate,
+				"listening-nl-md": listening,
+				"repaired-fact-dossier": factDossier,
+				"resolved-editorial-manifest": createMockManifest(),
+			};
+			const q = await evaluateListeningQualityWrapper(input, {
+				outputDirectory: root,
+			});
+			const audio = await evaluateAudioQualityWrapper(
+				{ ...input, "q1q10-evaluation": q },
+				{ outputDirectory: root },
+			);
+			expect(audio.evaluationReport.listeningNarrativeArtifactId).toBe(
+				"pubart_0000000000000001",
+			);
+			await expect(
+				evaluateAudioQualityWrapper(
+					{
+						...input,
+						"q1q10-evaluation": {
+							...q,
+							listeningNarrativeArtifactId:
+								"pubart_2222222222222222",
+						},
+					},
+					{ outputDirectory: root },
+				),
+			).rejects.toThrow("Q1–Q10 report does not match");
+			await writeFile(listening, `${markdown}\nchanged`);
+			await expect(
+				evaluateAudioQualityWrapper(
+					{ ...input, "q1q10-evaluation": q },
+					{ outputDirectory: root },
+				),
+			).rejects.toThrow("metadata hash");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("persists the audio evaluation produced from Q1–Q10 evidence", async () => {
+		const root = await mkdtemp(join(tmpdir(), "audio-handoff-"));
+		try {
+			const factDossier = createMockDossier();
+			const input = {
+				editionDate: factDossier.editionDate,
+				"listening-nl-md": {
+					markdown: "# Luistereditie\n\nEen testverhaal.",
+					artifactId: "pubart_0000000000000001",
+				},
+				"repaired-fact-dossier": factDossier,
+				"resolved-editorial-manifest": createMockManifest(),
+			};
+			const q = await evaluateListeningQualityWrapper(input, {
+				outputDirectory: root,
+			});
+			const audio = await evaluateAudioQualityWrapper(
+				{ ...input, "q1q10-evaluation": q },
+				{ outputDirectory: root },
+			);
+			expect(audio.outputArtifacts).toEqual([
+				{
+					artifactId: "audio-ag-evaluation",
+					path: expect.any(String),
+					required: true,
+				},
+			]);
+			const saved = JSON.parse(
+				await readFile(audio.outputArtifacts[0].path, "utf8"),
+			);
+			expect(saved.reportId).toBe(audio.evaluationReport.reportId);
+			expect(
+				saved.criterionEvaluations.map(
+					(entry: { criterionId: string }) => entry.criterionId,
+				),
+			).toEqual(
+				expect.arrayContaining(["A", "B", "C", "D", "E", "F", "G"]),
+			);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("hands off a real Q1–Q10 report for an explicit quiet bulletin, not a greeting alone", async () => {
+		const root = await mkdtemp(join(tmpdir(), "quiet-q1q10-"));
+		try {
+			const factDossier = createMockDossier();
+			const selection = {
+				...createMockManifest(),
+				stories: [],
+				readinessStatus: "READY_WITH_CAVEATS",
+			};
+			const run = (opening: string) =>
+				evaluateListeningQualityWrapper(
+					{
+						editionDate: factDossier.editionDate,
+						"listening-nl-md": {
+							markdown: `# AI Daily Intelligence\n\n${opening}\n\n---\n\nTot de volgende editie.`,
+							artifactId: "pubart_0000000000000001",
+						},
+						"repaired-fact-dossier": factDossier,
+						"resolved-editorial-manifest": selection,
+					},
+					{ outputDirectory: root },
+				);
+			const report = await run(
+				"Goedemorgen. Dit is AI Daily Intelligence voor 15 januari. Voor deze editie zijn geen ontwikkelingen geselecteerd. De onderzoeksdekking was onvolledig.",
+			);
+			expect(
+				report.criterionEvaluations.find(
+					(entry: { criterionId: string }) =>
+						entry.criterionId === "Q7",
+				),
+			).toMatchObject({ status: "PASS" });
+			expect(report.outputArtifacts).toEqual([
+				{
+					artifactId: "q1q10-evaluation",
+					path: join(
+						root,
+						`${report.editionDate}_${report.reportId}.json`,
+					),
+					required: true,
+				},
+			]);
+			const saved = JSON.parse(
+				await readFile(report.outputArtifacts[0].path, "utf8"),
+			);
+			expect(saved.criterionEvaluations).toHaveLength(10);
+			expect(saved.listeningNarrativeArtifactId).toBe(
+				"pubart_0000000000000001",
+			);
+			const noLead = await run(
+				"Goedemorgen. Dit is AI Daily Intelligence voor 15 januari.",
+			);
+			expect(
+				noLead.criterionEvaluations.find(
+					(entry: { criterionId: string }) =>
+						entry.criterionId === "Q7",
+				),
+			).toMatchObject({ status: "FAIL" });
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	it("uses the repaired fact dossier input", async () => {
 		const factDossier = createMockDossier();
 		const report = await evaluateListeningQualityWrapper({

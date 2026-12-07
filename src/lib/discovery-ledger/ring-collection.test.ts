@@ -17,6 +17,8 @@ import {
 } from "./index.js";
 
 import { WorkflowOrchestrator } from "../workflow-orchestrator/engine.js";
+import { evaluateEligibility } from "../editorial-selection/eligibility.js";
+import { buildDossier } from "../fact-dossier/workflow.js";
 import { ALL_STAGES } from "../workflow-orchestrator/graph.js";
 import { CliOptionsSchema } from "../workflow-orchestrator/schema.js";
 
@@ -90,7 +92,14 @@ const copilotRepo = "github/copilot-cli";
 const copilotFeed = `https://github.com/${copilotRepo}/releases.atom`;
 const copilotTag = `https://github.com/${copilotRepo}/releases/tag/v1.2.3`;
 
-it.each(["structured release", "public release", "unsupported signal"])(
+it.each([
+	"structured release",
+	"public release",
+	"release lead",
+	"conflicting release date",
+	"unsupported signal",
+	"mandatory unsupported signal",
+])(
 	"handles %s evidence after both coverage gates offline",
 	async (scenario) => {
 		await writeFile(
@@ -98,6 +107,12 @@ it.each(["structured release", "public release", "unsupported signal"])(
 			"domains: [{ id: testing }]",
 		);
 		const publicRelease = scenario === "public release";
+		const unsupported = scenario.includes("unsupported signal");
+		const releaseLead =
+			scenario === "release lead" ||
+			scenario === "conflicting release date";
+		const leadRepo = "google-antigravity/antigravity-cli";
+		const leadUrl = `https://github.com/${leadRepo}/releases/tag/1.5.25`;
 		const sourceId = publicRelease
 			? "github-copilot-cli-releases"
 			: "ring-1";
@@ -120,12 +135,32 @@ it.each(["structured release", "public release", "unsupported signal"])(
 					tags: ["testing"],
 					addedDate: "2026-03-01T00:00:00Z",
 					lastVerified: "2026-03-01T00:00:00Z",
-					criticality: ring === 1 ? "mandatory" : "standard",
+					criticality:
+						ring === 1 ||
+						(ring === 2 &&
+							scenario === "mandatory unsupported signal")
+							? "mandatory"
+							: "standard",
 				})),
 			}),
 		);
 		const fetchFeed = vi.fn(async (request: RequestInfo | URL) => {
 			const url = String(request);
+			if (releaseLead && url === leadUrl) {
+				const timestamp =
+					scenario === "conflicting release date"
+						? "2026-03-28T11:00:00Z"
+						: "2026-03-28T10:00:00Z";
+				return new Response(
+					`<head><meta property="og:url" content="${leadUrl}" /></head><main>
+					<a href="/apps/fixture">fixture</a> released this
+					<relative-time datetime="${timestamp}">28 Mar</relative-time>
+					<a href="/${leadRepo}/tree/1.5.25">1.5.25</a>
+					<div data-test-selector="body-content"><ul><li>Changed the terminal graphics override environment variable from <code>OLD_GRAPHICS</code> to <code>NEW_GRAPHICS</code>; <code>OLD_GRAPHICS</code> is no longer read.</li><li>Twice as fast</li></ul></div>
+					<li>Changed the terminal graphics override environment variable from <code>OUTSIDE_OLD</code> to <code>OUTSIDE_NEW</code>.</li></main>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			}
 			if (publicRelease && url === copilotFeed) {
 				return new Response(
 					`<feed xmlns="http://www.w3.org/2005/Atom">
@@ -190,13 +225,14 @@ it.each(["structured release", "public release", "unsupported signal"])(
 					{ headers: { "content-type": "application/atom+xml" } },
 				);
 			}
-			const title =
-				scenario === "unsupported signal"
+			const title = releaseLead
+				? "Antigravity CLI release 1.5.25"
+				: unsupported
 					? "New research finding"
 					: "Release recap";
 			const publicationDate = "Sat, 28 Mar 2026 10:00:00 GMT";
 			return new Response(
-				`<rss version="2.0"><channel><title>Fixture</title><item><title>${title}</title><link>${url}/release</link><pubDate>${publicationDate}</pubDate></item></channel></rss>`,
+				`<rss version="2.0"><channel><title>Fixture</title><item><title>${title}</title><link>${releaseLead ? leadUrl : `${url}/release`}</link><pubDate>${publicationDate}</pubDate></item></channel></rss>`,
 				{
 					headers: { "content-type": "application/rss+xml" },
 				},
@@ -208,7 +244,8 @@ it.each(["structured release", "public release", "unsupported signal"])(
 				phase === "PHASE_A_EDITION_INIT" ||
 				phase === "PHASE_B_RESEARCH_DISCOVERY" ||
 				stageId === "wfs_c01_temporal_eligibility" ||
-				stageId === "wfs_c02_claim_verification",
+				stageId === "wfs_c02_claim_verification" ||
+				stageId === "wfs_c03_build_fact_dossier",
 		);
 		const run = new WorkflowOrchestrator(
 			CliOptionsSchema.parse({
@@ -217,7 +254,7 @@ it.each(["structured release", "public release", "unsupported signal"])(
 				onlyStages: stages.map(({ stageId }) => stageId),
 			}),
 		).run(editionDate);
-		if (scenario === "unsupported signal") {
+		if (scenario === "mandatory unsupported signal") {
 			await expect(run).rejects.toThrow(
 				"No supported structured release evidence for candidate",
 			);
@@ -226,8 +263,17 @@ it.each(["structured release", "public release", "unsupported signal"])(
 			).rejects.toMatchObject({ code: "ENOENT" });
 			return;
 		}
+		if (scenario === "conflicting release date") {
+			await expect(run).rejects.toThrow(
+				"Public release timestamp disagrees with discovery",
+			);
+			await expect(
+				readdir(`data/evidence-verification/${editionDate}`),
+			).rejects.toMatchObject({ code: "ENOENT" });
+			return;
+		}
 		await run;
-		expect(fetchFeed).toHaveBeenCalledTimes(4);
+		expect(fetchFeed).toHaveBeenCalledTimes(releaseLead ? 5 : 4);
 		if (publicRelease) {
 			expect(
 				fetchFeed.mock.calls.map(([url]) => String(url)).sort(),
@@ -315,13 +361,18 @@ it.each(["structured release", "public release", "unsupported signal"])(
 					temporalEligibility: expect.objectContaining({
 						status: [
 							"NEW_PASS",
-							"NEW_FAIL",
+							releaseLead || unsupported
+								? "NEW_PASS"
+								: "NEW_FAIL",
 							"TIME_UNVERIFIED",
 							"TIME_UNVERIFIED",
 						][index],
 						noveltyClassification: expect.objectContaining({
 							classification:
-								index === 0 ? "NEW" : "TIME_UNVERIFIED",
+								index === 0 ||
+								(index === 1 && (releaseLead || unsupported))
+									? "NEW"
+									: "TIME_UNVERIFIED",
 							editionDate,
 							evidence:
 								index === 3
@@ -365,8 +416,114 @@ it.each(["structured release", "public release", "unsupported signal"])(
 					}),
 				],
 			}),
+			...(releaseLead
+				? [
+						expect.objectContaining({
+							candidateId: candidates[1].id,
+							claim: `${leadRepo} published GitHub release 1.5.25. Its release notes document a terminal graphics configuration rename from OLD_GRAPHICS to NEW_GRAPHICS.`,
+							verificationLevel: "L0",
+							supportingEvidence: [
+								expect.objectContaining({
+									url: leadUrl,
+									locator:
+										'GitHub release page: "released this" relative-time[datetime]',
+								}),
+								expect.objectContaining({
+									url: leadUrl,
+									locator:
+										"GitHub release notes: terminal graphics configuration rename",
+									extractedText:
+										expect.stringContaining("OLD_GRAPHICS"),
+								}),
+							],
+						}),
+					]
+				: []),
 		]);
-		expect(JSON.stringify(batch.records)).not.toContain("twice as fast");
+		expect(JSON.stringify(batch.records).toLowerCase()).not.toContain(
+			"twice as fast",
+		);
+		expect(JSON.stringify(batch.records)).not.toContain("OUTSIDE_OLD");
+		if (unsupported) {
+			expect(batch.exclusions).toEqual([
+				{
+					candidateId: candidates[1].id,
+					sourceId: items[1].sourceId,
+					reason: "unsupported-optional-rss-evidence",
+				},
+			]);
+		}
+		const dossier = JSON.parse(
+			await readFile(
+				`data/fact-dossiers/edition_${editionDate}.json`,
+				"utf8",
+			),
+		);
+		expect(dossier).toMatchObject({
+			editionDate,
+			status: "ready-for-omission-review",
+		});
+		expect(dossier.candidates).toHaveLength(candidates.length);
+		if (releaseLead) {
+			expect(dossier.candidates).toContainEqual(
+				expect.objectContaining({
+					candidateId: candidates[1].id,
+					exactStatement: expect.stringContaining(
+						"Its release notes document a terminal graphics configuration rename from OLD_GRAPHICS to NEW_GRAPHICS.",
+					),
+				}),
+			);
+		}
+		if (unsupported) {
+			expect(dossier.candidates).toContainEqual(
+				expect.objectContaining({
+					candidateId: candidates[1].id,
+					claims: [],
+				}),
+			);
+			const held = dossier.candidates.find(
+				({ candidateId }: { candidateId: string }) =>
+					candidateId === candidates[1].id,
+			);
+			expect(
+				evaluateEligibility(held, {
+					allCandidates: dossier.candidates,
+					historicalRelationships: new Map(),
+					historyHasGaps: true,
+					omissionReview: null,
+				}),
+			).toMatchObject({ state: "INELIGIBLE_EVIDENCE" });
+			const alteredBatch = "altered-batch.json";
+			const dossierInput = {
+				editionDate,
+				editionContext: manifest.edition,
+				candidates: candidatePath,
+				"verified-claims": alteredBatch,
+				"consolidated-discovery": `data/discovered/${editionDate}.jsonl`,
+				"source-registry": "data/sources.yml",
+				"research-taxonomy": "data/research-taxonomy.yml",
+			};
+			await writeFile(
+				alteredBatch,
+				JSON.stringify({ ...batch, exclusions: [] }),
+			);
+			await expect(buildDossier(dossierInput)).rejects.toThrow(
+				"Verified claims are missing eligible candidates",
+			);
+			await writeFile(
+				alteredBatch,
+				JSON.stringify({
+					...batch,
+					exclusions: [{ ...batch.exclusions[0], sourceId }],
+				}),
+			);
+			await expect(buildDossier(dossierInput)).rejects.toThrow(
+				"Invalid claim verification exclusion",
+			);
+		}
+		for (const record of batch.records) {
+			expect(JSON.stringify(dossier.candidates)).toContain(record.id);
+		}
 	},
 	25_000,
 );
@@ -453,6 +610,72 @@ it("rejects a ring with no configured sources", async () => {
 			"source-registry": "data/sources.yml",
 		}),
 	).rejects.toThrow("No active sources are classified for Ring 3");
+});
+
+it("collects verified publisher feeds at their unchanged registry URLs through Ring 1", async () => {
+	const publisherIds = [
+		"openai-news",
+		"deepmind-blog",
+		"google-ai-blog",
+		"microsoft-research-blog",
+		"nvidia-blog",
+		"nvidia-developer-blog",
+		"meta-engineering-blog",
+		"mckinsey-insights",
+		"forrester-blogs",
+		"mit-technology-review-ai",
+		"allen-institute-ai",
+		"mila-quebec-ai",
+	];
+	const registry = parse(
+		await readFile(
+			new URL("../../../data/sources.yml", import.meta.url),
+			"utf8",
+		),
+	) as { sources: { id: string; url: string }[] };
+	const sources = registry.sources.filter(({ id }) =>
+		publisherIds.includes(id),
+	);
+	expect(sources.map(({ id }) => id).sort()).toEqual(
+		[...publisherIds].sort(),
+	);
+	await writeFile("data/sources.yml", JSON.stringify({ sources }));
+	const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+		const url = String(input);
+		const source = sources.find((source) => source.url === url);
+		if (!source) throw new Error(`Unexpected request: ${url}`);
+		if (source.id === "nvidia-developer-blog") {
+			return new Response(
+				`<feed xmlns="http://www.w3.org/2005/Atom"><title>Fixture</title><entry><id>${url}#release</id><title>Release</title><link href="${new URL("/updates/example", url)}"/><published>2026-03-28T10:00:00Z</published></entry></feed>`,
+				{ headers: { "content-type": "application/atom+xml" } },
+			);
+		}
+		return new Response(
+			`<rss version="2.0"><channel><title>Fixture</title><item><title>Release</title><link>${new URL("/updates/example", url)}</link><pubDate>Sat, 28 Mar 2026 10:00:00 GMT</pubDate></item></channel></rss>`,
+			{ headers: { "content-type": "application/xml" } },
+		);
+	});
+	vi.stubGlobal("fetch", fetcher);
+	const {
+		outputArtifacts: [, ledger],
+	} = await runRing1Discovery({
+		editionDate,
+		"source-registry": "data/sources.yml",
+	});
+	expect(fetcher.mock.calls.map(([url]) => String(url)).sort()).toEqual(
+		sources.map(({ url }) => url).sort(),
+	);
+	const persisted = JSON.parse(await readFile(ledger.path, "utf8"));
+	expect(persisted.sourceRecords).toEqual(
+		expect.arrayContaining(
+			sources.map(({ id }) =>
+				expect.objectContaining({
+					sourceId: id,
+					status: "CHECKED_FOUND",
+				}),
+			),
+		),
+	);
 });
 
 it("does not report coverage when the only source is unavailable", async () => {

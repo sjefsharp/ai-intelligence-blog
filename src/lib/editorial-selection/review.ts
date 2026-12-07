@@ -25,7 +25,7 @@
  * independent external validation; this is recorded explicitly.
  */
 
-import type { OmissionReviewReport } from "../omission-review/types.js";
+import type { EditorialOmissionEvidence as OmissionReviewReport } from "./omission-evidence.js";
 import type { EditorialSelectionConfig } from "./config.js";
 import type {
 	ConcentrationReview,

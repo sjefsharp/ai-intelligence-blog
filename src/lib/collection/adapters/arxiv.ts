@@ -99,13 +99,41 @@ export class ArxivAdapter implements SourceAdapter {
 		config: SourceConfig,
 		checkpoint?: RetrievalCheckpoint,
 	): Promise<RetrievalResult> {
+		return this.retrieveResults(config, checkpoint);
+	}
+
+	async retrieveInSubmissionWindow(
+		config: SourceConfig,
+		submittedWindow: { startUtcMinute: string; endUtcMinute: string },
+	): Promise<RetrievalResult> {
+		return this.retrieveResults(config, undefined, submittedWindow);
+	}
+
+	private async retrieveResults(
+		config: SourceConfig,
+		checkpoint?: RetrievalCheckpoint,
+		submittedWindow?: { startUtcMinute: string; endUtcMinute: string },
+	): Promise<RetrievalResult> {
 		const startedAt = new Date().toISOString();
 		const errors: RetrievalError[] = [];
 		const items: CollectedItem[] = [];
 
 		try {
 			// Build query from config
-			const query = this.buildQuery(config);
+			const baseQuery = this.buildQuery(config);
+			if (
+				submittedWindow &&
+				(!/^\d{12}$/.test(submittedWindow.startUtcMinute) ||
+					!/^\d{12}$/.test(submittedWindow.endUtcMinute) ||
+					submittedWindow.startUtcMinute >=
+						submittedWindow.endUtcMinute ||
+					baseQuery.includes(" OR "))
+			) {
+				throw new Error("Invalid arXiv submission window");
+			}
+			const query = submittedWindow
+				? `${baseQuery} AND submittedDate:[${submittedWindow.startUtcMinute} TO ${submittedWindow.endUtcMinute}]`
+				: baseQuery;
 			const maxResults =
 				(config.parseOptions?.maxResults as number) || 100;
 
@@ -117,6 +145,13 @@ export class ArxivAdapter implements SourceAdapter {
 
 				const response = await fetch(queryUrl, {
 					method: "GET",
+					...(submittedWindow
+						? {
+								signal: AbortSignal.timeout(
+									config.timeoutMs ?? 30_000,
+								),
+							}
+						: {}),
 					headers: {
 						Accept: "application/atom+xml, application/xml",
 						"User-Agent":
@@ -138,6 +173,23 @@ export class ArxivAdapter implements SourceAdapter {
 
 				const text = await response.text();
 				const parsed = this.parseFeed(text);
+				if (submittedWindow) {
+					const total = text.match(
+						/<(?:opensearch:)?totalResults>\s*(\d+)\s*<\/(?:opensearch:)?totalResults>/,
+					)?.[1];
+					if (
+						!/<feed\b[^>]*xmlns=["']http:\/\/www\.w3\.org\/2005\/Atom["'][^>]*>/.test(
+							text,
+						) ||
+						!/<\/feed>\s*$/.test(text) ||
+						Number(total) !== parsed.feed.entry.length ||
+						parsed.feed.entry.length > 50
+					) {
+						throw new Error(
+							"arXiv returned malformed or incomplete Atom results",
+						);
+					}
+				}
 				feed = parsed;
 
 				if (!feed.feed.entry || feed.feed.entry.length === 0) break;
@@ -196,7 +248,7 @@ export class ArxivAdapter implements SourceAdapter {
 					items.push(item);
 				}
 
-				if (feed.feed.entry.length < 50) break;
+				if (submittedWindow || feed.feed.entry.length < 50) break;
 				start += 50;
 			}
 

@@ -26,7 +26,10 @@ describe("Newsletter Generator — Output Validation", () => {
 			durationHours: 24,
 		},
 		factDossier: {} as NewsletterGenerationInput["factDossier"],
-		editorialManifest: {} as NewsletterGenerationInput["editorialManifest"],
+		editorialManifest: {
+			...({} as NewsletterGenerationInput["editorialManifest"]),
+			caveats: [],
+		},
 		historicalRegression: null,
 		stories,
 	});
@@ -100,6 +103,17 @@ Test mechanism.
 		expect(markdown).toContain("[Research Audit](research-audit.md)");
 		expect(markdown).toContain("[Luisterverhaal](");
 		expect(markdown).not.toContain("${editionDate}");
+		expect(markdown).not.toContain("Onderzoeksdekking is onvolledig");
+		const limited = generateNewsletterMarkdown({
+			...demoInput,
+			editorialManifest: {
+				...demoInput.editorialManifest,
+				caveats: ["Broader research coverage was incomplete."],
+			},
+		});
+		expect(limited.split("## Verhalen")[0]).toContain(
+			"Onderzoeksdekking is onvolledig",
+		);
 	});
 
 	it("validates output correctly", async () => {

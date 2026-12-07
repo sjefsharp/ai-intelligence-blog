@@ -992,6 +992,7 @@ const C03_BUILD_FACT_DOSSIER: StageDefinitionInput = {
 	dependencies: [
 		{ stageId: stageId("c01_temporal_eligibility"), required: true },
 		{ stageId: stageId("c02_claim_verification"), required: true },
+		{ stageId: stageId("b05_persist_discovery_evidence"), required: true },
 		{ stageId: stageId("a01_resolve_edition"), required: true },
 		{ stageId: stageId("a02_load_registries"), required: true },
 	],
@@ -1007,13 +1008,11 @@ const C03_BUILD_FACT_DOSSIER: StageDefinitionInput = {
 			},
 			{ artifactId: "edition-context", path: "memory://edition-context" },
 			{
-				artifactId: "validated-source-registry",
-				path: "memory://validated-source-registry",
+				artifactId: "consolidated-discovery",
+				path: "data/discovered/{edition}.jsonl",
 			},
-			{
-				artifactId: "validated-research-taxonomy",
-				path: "memory://validated-research-taxonomy",
-			},
+			artifactRef("SOURCE_REGISTRY"),
+			artifactRef("RESEARCH_TAXONOMY"),
 		],
 		optionalArtifacts: [],
 		configurationRefs: ["previous-editions-path"],
@@ -1056,7 +1055,7 @@ const C03_BUILD_FACT_DOSSIER: StageDefinitionInput = {
 		"validate_content_hash",
 		"validate_uncertainty_register",
 	],
-	modulePath: "../fact-dossier/index.js",
+	modulePath: "../fact-dossier/workflow.js",
 	entryPoint: "buildDossier",
 	version: "1.0.0",
 	tags: ["consolidation", "fact-dossier", "canonical", "authoritative"],
@@ -1083,8 +1082,8 @@ const C04_OMISSION_REVIEW: StageDefinitionInput = {
 				path: "data/discovery-ledger/{edition}_complete_*.json",
 			},
 			{
-				artifactId: "validated-source-registry",
-				path: "memory://validated-source-registry",
+				artifactId: "source-registry",
+				path: "data/sources.yml",
 			},
 		],
 		optionalArtifacts: [
@@ -1359,9 +1358,9 @@ const D02_VALIDATE_SELECTION_COMPLETENESS: StageDefinitionInput = {
 
 const D03_RESOLVE_EDITORIAL_DEPENDENCIES: StageDefinitionInput = {
 	stageId: stageId("d03_resolve_editorial_dependencies"),
-	name: "Resolve Unresolved Editorial Dependencies",
+	name: "Hand Off Validated Editorial Selection",
 	description:
-		"Apply existing contracts to resolve any remaining editorial dependencies (e.g., catch-up approvals, historical omissions, cross-references)",
+		"Persist the checked selection unchanged for publication, preserving non-blocking caveats",
 	phase: "PHASE_D_EDITORIAL_DECISION",
 	dependencies: [
 		{ stageId: stageId("d01_editorial_selection"), required: true },
@@ -1377,53 +1376,34 @@ const D03_RESOLVE_EDITORIAL_DEPENDENCIES: StageDefinitionInput = {
 				path: "data/editorial-selection/{edition}_*.json",
 			},
 		],
-		optionalArtifacts: [
-			{
-				artifactId: "omission-review-report",
-				path: "data/omission-reviews/{edition}_*.json",
-			},
-			{
-				artifactId: "historical-regression-report",
-				path: "data/historical-regression/{edition}_*.json",
-			},
-		],
-		configurationRefs: ["dependency-resolution-rules"],
-		environmentVars: ["OPENROUTER_API_KEY"],
+		optionalArtifacts: [],
+		configurationRefs: [],
+		environmentVars: [],
 	},
 	outputContract: {
 		producedArtifacts: [
 			{
 				artifactId: "resolved-editorial-manifest",
 				path: "data/editorial-selection/{edition}_resolved_*.json",
-				description:
-					"EditorialSelectionManifest with unresolvedIssues cleared",
+				description: "Validated EditorialSelectionManifest, unchanged",
 				required: true,
 			},
 		],
-		sideEffects: ["WRITE_LOCAL", "INFERENCE_CALL"],
+		sideEffects: ["WRITE_LOCAL"],
 		modifiesState: true,
 		emitsEvents: ["EDITORIAL_DEPENDENCIES_RESOLVED"],
 	},
-	inputSchema:
-		"EditorialSelectionManifest + OmissionReview + HistoricalRegression",
+	inputSchema: "EditorialSelectionManifest",
 	outputSchema: "EditorialSelectionManifest",
-	sideEffects: ["WRITE_LOCAL", "INFERENCE_CALL"],
+	sideEffects: ["WRITE_LOCAL"],
 	retryPolicy: DEFAULT_RETRY,
 	executionBudget: LONG_BUDGET,
 	checkpointPolicy: DEFAULT_CHECKPOINT,
-	inferenceRequirements: {
-		required: false,
-		providers: ["openrouter-primary"],
-		estimatedRequests: 5,
-		estimatedTokens: 20000,
-		deterministic: true,
-		structuredOutput: true,
-		fallbackAllowed: true,
-	},
+	inferenceRequirements: { required: false },
 	failureBehavior: "BLOCK_DOWNSTREAM",
 	recoverable: true,
 	validationResponsibility: "SELF",
-	postValidationHooks: ["validate_all_dependencies_resolved"],
+	postValidationHooks: [],
 	modulePath: "./phases/phase-d.ts",
 	entryPoint: "resolveEditorialDependenciesWrapper",
 	version: "1.0.0",
@@ -1613,13 +1593,17 @@ const E02b_GENERATE_RESEARCH_AUDIT: StageDefinitionInput = {
 				artifactId: "historical-regression-report",
 				path: "data/historical-regression/{edition}_*.json",
 			},
+			{
+				artifactId: "omission-review-report",
+				path: "data/omission-reviews/{edition}_*.json",
+			},
 		],
 		optionalArtifacts: [],
 		configurationRefs: [
 			"research-audit-template",
 			"evidence-citation-rules",
 		],
-		environmentVars: ["OPENROUTER_API_KEY"],
+		environmentVars: [],
 	},
 	outputContract: {
 		producedArtifacts: [
@@ -1637,25 +1621,17 @@ const E02b_GENERATE_RESEARCH_AUDIT: StageDefinitionInput = {
 				required: true,
 			},
 		],
-		sideEffects: ["WRITE_LOCAL", "PUBLISH_PREP", "INFERENCE_CALL"],
+		sideEffects: ["WRITE_LOCAL", "PUBLISH_PREP"],
 		modifiesState: true,
 		emitsEvents: ["RESEARCH_AUDIT_GENERATED"],
 	},
 	inputSchema: "ResearchAuditGenerationInput",
 	outputSchema: "PublicationArtifact + Metadata + Traceability",
-	sideEffects: ["WRITE_LOCAL", "PUBLISH_PREP", "INFERENCE_CALL"],
+	sideEffects: ["WRITE_LOCAL", "PUBLISH_PREP"],
 	retryPolicy: DEFAULT_RETRY,
 	executionBudget: PUBLICATION_BUDGET,
 	checkpointPolicy: DEFAULT_CHECKPOINT,
-	inferenceRequirements: {
-		required: false,
-		providers: ["openrouter-primary"],
-		estimatedRequests: 5,
-		estimatedTokens: 20000,
-		deterministic: true,
-		structuredOutput: true,
-		fallbackAllowed: true,
-	},
+	inferenceRequirements: { required: false },
 	failureBehavior: "BLOCK_DOWNSTREAM",
 	recoverable: true,
 	validationResponsibility: "SELF",
@@ -1933,6 +1909,11 @@ const E06_VALIDATE_PUBLICATION_ARTIFACTS: StageDefinitionInput = {
 		{ stageId: stageId("e03_generate_en_articles"), required: true },
 		{ stageId: stageId("e04_generate_en_listening"), required: true },
 		{ stageId: stageId("e05_generate_visuals"), required: false },
+		{ stageId: stageId("c04_omission_review"), required: true },
+		{
+			stageId: stageId("d03_resolve_editorial_dependencies"),
+			required: true,
+		},
 	],
 	inputContract: {
 		requiredArtifacts: [
@@ -1950,11 +1931,19 @@ const E06_VALIDATE_PUBLICATION_ARTIFACTS: StageDefinitionInput = {
 			},
 			{
 				artifactId: "english-articles",
-				path: "editions/edition_{edition}/derivatives/english-articles/",
+				path: "editions/edition_{edition}/derivatives/english-articles/article.md",
 			},
 			{
 				artifactId: "english-listening",
-				path: "editions/edition_{edition}/derivatives/english-listening/",
+				path: "editions/edition_{edition}/derivatives/english-listening/listening.md",
+			},
+			{
+				artifactId: "repaired-fact-dossier",
+				path: "data/fact-dossiers/edition_{edition}.json",
+			},
+			{
+				artifactId: "resolved-editorial-manifest",
+				path: "data/editorial-selection/{edition}_resolved_*.json",
 			},
 		],
 		optionalArtifacts: [

@@ -43,6 +43,7 @@ import {
 	type NarrativeSegment,
 } from "./narrative-checkpoint.js";
 import { compareEnglishStrings } from "../string-order.js";
+import { COVERAGE_LIMITATION } from "../omission-review/coverage-policy.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -253,7 +254,7 @@ export async function generateListeningNarrativeMarkdown(
 		resumeFromCheckpoint?: string;
 	} = {},
 ): Promise<ListeningNarrativeGenerationResult> {
-	const { editionDate, editionWindow, stories } = input;
+	const { editionDate, stories } = input;
 
 	// Handle validation-only mode: return mock result without calling LLM
 	if (options.validateOnly) {
@@ -351,7 +352,39 @@ Tot morgen, bij de volgende AI Intelligence briefing.
 		};
 	}
 
-	// Initialize LLM client
+	if (stories.length === 0) {
+		if (
+			input.editorialManifest.stories.length !== 0 ||
+			input.editorialManifest.readinessStatus === "BLOCKED"
+		) {
+			throw new Error(
+				"An incomplete or blocked selection is not a quiet edition",
+			);
+		}
+		const date = formatDutchDate(editionDate);
+		const coverage = input.editorialManifest.caveats.includes(
+			COVERAGE_LIMITATION,
+		)
+			? " De onderzoeksdekking was onvolledig. In de onderzoeksverantwoording staat wat we wel en niet konden controleren."
+			: "";
+		return finishNarrative(input, [
+			{
+				type: "opening",
+				content: `Goedemorgen. Dit is AI Daily Intelligence voor ${date}. Voor deze editie zijn geen ontwikkelingen geselecteerd.${coverage}`,
+				claimIds: [],
+				sourceIds: [],
+			},
+			{
+				type: "conclusion",
+				content:
+					"Dit was de korte briefing van vandaag. Tot de volgende editie.",
+				claimIds: [],
+				sourceIds: [],
+			},
+		]);
+	}
+
+	// Initialize LLM client only when there are stories to narrate.
 	const llmClient = createFreeLLMClient(getDefaultLLMConfig());
 
 	// Validate configuration
@@ -498,42 +531,7 @@ Tot morgen, bij de volgende AI Intelligence briefing.
 			);
 		}
 
-		// Assemble final markdown
-		const markdown = assembleMarkdown(
-			editionDate,
-			editionWindow,
-			completedSegments,
-		);
-
-		// Validate output
-		const outputValidation = validateListeningNarrativeOutput(
-			markdown,
-			input,
-		);
-
-		// Build traceability
-		const traceability = buildTraceability(completedSegments, stories);
-
-		// Compute metadata
-		const wordCount = countWords(markdown);
-		const estimatedListeningDurationMinutes = Math.ceil(wordCount / 150); // ~150 words per minute spoken
-		const contentHash = computeContentHash(markdown);
-		const artifactId = `pubart_${randomBytes(8).toString("hex")}`;
-
-		return {
-			markdown,
-			metadata: {
-				contentHash,
-				artifactId,
-				estimatedListeningDurationMinutes,
-				wordCount,
-				segmentCount: completedSegments.length,
-				storiesCovered: stories.length,
-			},
-			traceability,
-			checkpoint: null, // Generation complete, checkpoint no longer needed
-			validation: outputValidation,
-		};
+		return finishNarrative(input, completedSegments);
 	} catch (error) {
 		// Save error checkpoint for resumability
 		errors.push(
@@ -553,6 +551,32 @@ Tot morgen, bij de volgende AI Intelligence briefing.
 	}
 }
 
+function finishNarrative(
+	input: ListeningNarrativeGenerationInput,
+	segments: NarrativeSegment[],
+): ListeningNarrativeGenerationResult {
+	const markdown = assembleMarkdown(
+		input.editionDate,
+		input.editionWindow,
+		segments,
+	);
+	const wordCount = countWords(markdown);
+	return {
+		markdown,
+		metadata: {
+			contentHash: computeContentHash(markdown),
+			artifactId: `pubart_${randomBytes(8).toString("hex")}`,
+			estimatedListeningDurationMinutes: Math.ceil(wordCount / 150),
+			wordCount,
+			segmentCount: segments.length,
+			storiesCovered: input.stories.length,
+		},
+		traceability: buildTraceability(segments, input.stories),
+		checkpoint: null,
+		validation: validateListeningNarrativeOutput(markdown, input),
+	};
+}
+
 /**
  * Generate the opening segment — concrete, consequential lead story
  */
@@ -566,16 +590,7 @@ async function generateOpening(
 		cacheHits: number;
 	},
 ): Promise<NarrativeSegment> {
-	const { editionDate, editionWindow, stories } = input;
-
-	if (stories.length === 0) {
-		return {
-			type: "opening",
-			content: `Goedemorgen. Dit is AI Daily Intelligence voor ${formatDutchDate(editionDate)}. In de afgelopen 24 uur zijn er geen ontwikkelingen geselecteerd die de materiële drempel bereiken voor deze briefing.`,
-			claimIds: [],
-			sourceIds: [],
-		};
-	}
+	const { editionWindow, stories } = input;
 
 	const leadStory = stories[0];
 	const leadCandidate = leadStory.candidate;
@@ -996,15 +1011,6 @@ async function generateConclusion(
 ): Promise<NarrativeSegment> {
 	const { stories, editionDate } = input;
 
-	if (stories.length === 0) {
-		return {
-			type: "conclusion",
-			content: `Dit was AI Daily Intelligence voor ${formatDutchDate(editionDate)}. Tot morgen bij de volgende briefing.`,
-			claimIds: [],
-			sourceIds: [],
-		};
-	}
-
 	const storySummaries = stories
 		.map((s, i) => {
 			const org = s.candidate.organizations[0] ?? "onbekende organisatie";
@@ -1193,7 +1199,7 @@ export function validateListeningNarrativeOutput(
 		errors.push("Missing or incorrect title");
 	}
 
-	if (!markdown.includes("## Verhaal")) {
+	if (input.stories.length > 0 && !markdown.includes("## Verhaal")) {
 		warnings.push("No story sections found (## Verhaal N)");
 	}
 

@@ -52,7 +52,7 @@ export class CopilotReleaseHttpError extends Error {
 
 async function getPublicDocument(
 	url: string,
-	config: SourceConfig,
+	config: Pick<SourceConfig, "userAgent" | "timeoutMs">,
 	accept: string,
 ) {
 	const response = await fetch(url, {
@@ -178,7 +178,8 @@ function parseFeed(xml: string) {
 
 function parseReleaseHeader(
 	html: string,
-	release: ReturnType<typeof parseFeed>[number],
+	release: { url: string; tagName: string },
+	repo = copilotReleaseRepo,
 ) {
 	const url = new URL(release.url);
 	const head = html.split("</head>")[0];
@@ -204,9 +205,7 @@ function parseReleaseHeader(
 	if (
 		canonical.length !== 1 ||
 		![url.pathname, url.href].includes(canonical[0][1]) ||
-		!header.includes(
-			`href="/${copilotReleaseRepo}/tree/${release.tagName}"`,
-		) ||
+		!header.includes(`href="/${repo}/tree/${release.tagName}"`) ||
 		times.length !== 1 ||
 		!datetime.success
 	) {
@@ -220,6 +219,59 @@ function parseReleaseHeader(
 			/<span\b[^>]*\sclass="[^"]*\bLabel--warning\b[^"]*"[^>]*>\s*Pre-release\s*<\/span>/.test(
 				header,
 			),
+	};
+}
+
+type DocumentedGraphicsRename = { from: string; to: string };
+
+function documentedGraphicsRename(
+	html: string,
+): DocumentedGraphicsRename | undefined {
+	const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1];
+	if (!main) return undefined;
+	const notes = [
+		...main.matchAll(
+			/<div\b[^>]*\sdata-test-selector="body-content"[^>]*>/g,
+		),
+	];
+	if (notes.length !== 1) return undefined;
+	const [opening] = notes;
+	const body = main.slice(
+		opening.index + opening[0].length,
+		opening.index + opening[0].length + 32_000,
+	);
+	// Only inspect a flat notes list. Nested markup or changes in page shape
+	// fall back to publication-only evidence rather than guessing at content.
+	const list = body.match(
+		/^\s*<ul>\s*((?:(?!<\/?(?:div|ul|script|template|style)\b)[\s\S])*)<\/ul>/,
+	)?.[1];
+	if (!list) return undefined;
+	const matches = [
+		...list.matchAll(
+			/<li>Changed the terminal graphics override environment variable from <code>([A-Z_][A-Z_0-9]{0,63})<\/code> to <code>([A-Z_][A-Z_0-9]{0,63})<\/code>(?=[.; (<])/g,
+		),
+	];
+	if (matches.length !== 1 || matches[0][1] === matches[0][2])
+		return undefined;
+	return { from: matches[0][1], to: matches[0][2] };
+}
+
+/** Inspect publication metadata and supported factual statements about the release notes. */
+export async function inspectGitHubReleasePage(repo: string, tagName: string) {
+	if (
+		!/^[\w.-]+\/[\w.-]+$/.test(repo) ||
+		repo.split("/").some((part) => part === "." || part === "..") ||
+		!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$/.test(tagName)
+	) {
+		throw new CopilotReleaseEvidenceError(
+			"Invalid GitHub repository or release tag",
+		);
+	}
+	const url = `https://github.com/${repo}/releases/tag/${tagName}`;
+	const html = await getPublicDocument(url, {}, "text/html");
+	return {
+		...parseReleaseHeader(html, { url, tagName }, repo),
+		graphicsRename: documentedGraphicsRename(html),
 	};
 }
 

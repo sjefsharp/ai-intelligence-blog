@@ -30,10 +30,11 @@ import {
 	withOwnedEditionLock,
 } from "../workflow-orchestrator/edition-lock.js";
 import { runWithEditionWriteFence } from "../workflow-orchestrator/write-fence.js";
+import { COVERAGE_LIMITATION } from "../omission-review/coverage-policy.js";
 
 // Mock the LLM client
 vi.mock("../free-llm-client.js", () => ({
-	createFreeLLMClient: () => ({
+	createFreeLLMClient: vi.fn(() => ({
 		validate: vi
 			.fn()
 			.mockResolvedValue({ valid: true, errors: [], warnings: [] }),
@@ -52,7 +53,7 @@ vi.mock("../free-llm-client.js", () => ({
 			enableCache: true,
 			enableCheckpoints: true,
 		}),
-	}),
+	})),
 }));
 
 const createMockCandidate = (
@@ -727,13 +728,43 @@ describe("Listening Narrative Generator — Output Validation", () => {
 		expect(result.metadata.storiesCovered).toBe(1);
 	});
 
-	it("handles empty edition (no stories)", async () => {
+	it("renders a quiet edition with its coverage caveat without initializing inference", async () => {
 		const { generateListeningNarrativeMarkdown } =
 			await import("./listening-narrative-generator.js");
+		const { createFreeLLMClient } = await import("../free-llm-client.js");
+		const client = vi.mocked(createFreeLLMClient);
+		client.mockClear();
 		const input = createMockInput([]);
+		input.editorialManifest.caveats = [COVERAGE_LIMITATION];
 		const result = await generateListeningNarrativeMarkdown(input);
+		expect(client).not.toHaveBeenCalled();
 		expect(result.markdown).toContain("geen ontwikkelingen geselecteerd");
+		expect(result.markdown).toContain(
+			"De onderzoeksdekking was onvolledig",
+		);
+		expect(result.markdown).not.toContain("## Verhaal");
 		expect(result.metadata.storiesCovered).toBe(0);
+		expect(result.traceability.claimCoverage).toEqual([]);
+		expect(result.validation).toEqual({
+			valid: true,
+			errors: [],
+			warnings: [],
+		});
+	});
+
+	it("does not render a blocked selection or a missing selected story as a quiet day", async () => {
+		const { generateListeningNarrativeMarkdown } =
+			await import("./listening-narrative-generator.js");
+		const blocked = createMockInput([]);
+		blocked.editorialManifest.readinessStatus = "BLOCKED";
+		await expect(
+			generateListeningNarrativeMarkdown(blocked),
+		).rejects.toThrow("not a quiet edition");
+		const incomplete = createMockInput([]);
+		incomplete.editorialManifest.stories = [createMockStory()];
+		await expect(
+			generateListeningNarrativeMarkdown(incomplete),
+		).rejects.toThrow("not a quiet edition");
 	});
 
 	it("generates opening, stories, transitions, and conclusion segments", async () => {

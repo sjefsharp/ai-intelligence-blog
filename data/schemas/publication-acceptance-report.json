@@ -497,8 +497,6 @@
     "gateResults",
     "evidenceReferences",
     "artifactHashes",
-    "factDossierReference",
-    "editorialManifestReference",
     "criticalAndMajorDefects",
     "unverifiedRequirements",
     "unresolvedManualReview",

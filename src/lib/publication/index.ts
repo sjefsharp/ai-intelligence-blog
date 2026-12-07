@@ -65,12 +65,9 @@ import {
 	generateEnglishListeningNarrativeMarkdown,
 	loadEnglishListeningNarrativeGenerationInput,
 } from "./english-listening-narrative-generator.js";
-import { validateCrossLanguageConsistency } from "./cross-language-validator.js";
+
 import { compareEnglishStrings } from "../string-order.js";
-import {
-	generateResearchAudit,
-	loadResearchAuditGenerationInput,
-} from "./research-audit-generator.js";
+import { generateResearchAudit } from "./research-audit-generator.js";
 import {
 	DailyIndexSchema,
 	EditionIdentitySchema,
@@ -188,9 +185,18 @@ export async function generateNewsletterMarkdownWrapper(
 		artifactPath,
 		markdown,
 		metadata,
+		{ projectRoot: process.cwd() },
 	);
 
 	return {
+		outputArtifacts: [
+			{ artifactId: "newsletter-md", path: artifactPath, required: true },
+			{
+				artifactId: "newsletter-meta",
+				path: `${artifactPath}.meta.json`,
+				required: true,
+			},
+		],
 		markdown,
 		metadata: {
 			...metadata,
@@ -213,6 +219,11 @@ export async function generateListeningNarrativeMarkdownWrapper(
 	);
 
 	const result = await generateListeningNarrativeMarkdown(loadedInput);
+	if (!result.validation.valid) {
+		throw new Error(
+			`Invalid listening narrative: ${result.validation.errors.join("; ")}`,
+		);
+	}
 	const markdown = result.markdown;
 
 	// Create proper publication metadata
@@ -302,9 +313,22 @@ export async function generateListeningNarrativeMarkdownWrapper(
 		artifactPath,
 		markdown,
 		metadata,
+		{ projectRoot: process.cwd() },
 	);
 
 	return {
+		outputArtifacts: [
+			{
+				artifactId: "listening-nl-md",
+				path: artifactPath,
+				required: true,
+			},
+			{
+				artifactId: "listening-nl-meta",
+				path: `${artifactPath}.meta.json`,
+				required: true,
+			},
+		],
 		markdown,
 		metadata: {
 			...metadata,
@@ -318,18 +342,8 @@ export async function generateListeningNarrativeMarkdownWrapper(
  * Entry point for workflow stage E02b.
  * Generates research-audit.md — Technical evidence & editorial accountability.
  */
-export async function generateResearchAuditWrapper(input: any): Promise<any> {
-	// Load input using the existing loader (loads from filesystem)
-	const loadedInput = await loadResearchAuditGenerationInput(
-		input.editionDate,
-		"data",
-	);
-
-	const result = await generateResearchAudit(loadedInput);
-
-	// The generateResearchAudit function already persists the artifact
-	// and returns the result with metadata
-	return result;
+export async function generateResearchAuditWrapper(input: unknown) {
+	return generateResearchAudit(input);
 }
 
 /**
@@ -345,6 +359,11 @@ export async function generateEnglishArticles(input: any): Promise<any> {
 
 	// Generate all English articles
 	const result = await generateEnglishArticleMarkdown(loadedInput);
+	if (!result.validation.valid) {
+		throw new Error(
+			`Invalid English article: ${result.validation.errors.join("; ")}`,
+		);
+	}
 	const markdown = result.markdown;
 
 	// Create proper publication metadata for English derivative
@@ -385,6 +404,7 @@ export async function generateEnglishArticles(input: any): Promise<any> {
 		artifactPath,
 		markdown,
 		metadata as any,
+		{ projectRoot: process.cwd() },
 	);
 	const metadataPath = `${artifactPath}.meta.json`;
 
@@ -423,6 +443,11 @@ export async function generateEnglishListeningNarratives(
 
 	// Generate all English listening narratives
 	const result = await generateEnglishListeningNarrativeMarkdown(loadedInput);
+	if (!result.validation.valid) {
+		throw new Error(
+			`Invalid English listening narrative: ${result.validation.errors.join("; ")}`,
+		);
+	}
 	const markdown = result.markdown;
 
 	// Create proper publication metadata for English listening derivative
@@ -466,6 +491,7 @@ export async function generateEnglishListeningNarratives(
 		artifactPath,
 		markdown,
 		metadata as any,
+		{ projectRoot: process.cwd() },
 	);
 	const metadataPath = `${artifactPath}.meta.json`;
 
@@ -489,178 +515,7 @@ export async function generateEnglishListeningNarratives(
 	};
 }
 
-/**
- * Validate Publication Artifacts (E06_VALIDATE_PUBLICATION_ARTIFACTS).
- * Entry point for workflow stage E06.
- */
-export async function validatePublicationArtifacts(input: any): Promise<any> {
-	const artifacts = input.artifacts || input;
-	const editionDate = input.editionDate;
-
-	// Read fact dossier and editorial manifest from standard locations
-	const { readFileSync, readdirSync } = await import("fs");
-	const { join } = await import("path");
-
-	let factDossier =
-		input["canonical-fact-dossier"] || input.canonicalFactDossier || input;
-	let editorialManifest =
-		input["resolved-editorial-manifest"] ||
-		input.resolvedEditorialManifest ||
-		input;
-
-	// Helper to load JSON from file if input is an artifact reference or string path
-	const loadFromFile = (obj: any, defaultPath: string): any => {
-		if (!obj) return null;
-		// If it's an artifact object with path, load from file
-		if (obj.path && typeof obj.path === "string") {
-			try {
-				return JSON.parse(readFileSync(obj.path, "utf-8"));
-			} catch {
-				return null;
-			}
-		}
-		// If it's a string path, load from file
-		if (typeof obj === "string") {
-			try {
-				return JSON.parse(readFileSync(obj, "utf-8"));
-			} catch {
-				return null;
-			}
-		}
-		// If it's already a plain object with candidates/stories, use as-is
-		if (obj.candidates !== undefined || obj.stories !== undefined) {
-			return obj;
-		}
-		// Otherwise try default path
-		try {
-			return JSON.parse(readFileSync(defaultPath, "utf-8"));
-		} catch {
-			return null;
-		}
-	};
-
-	factDossier = loadFromFile(
-		factDossier,
-		join("data", "fact-dossiers", `edition_${editionDate}.json`),
-	);
-	editorialManifest = loadFromFile(
-		editorialManifest,
-		(() => {
-			try {
-				const editorialDir = join("data", "editorial-selection");
-				const files = readdirSync(editorialDir)
-					.filter(
-						(f) =>
-							f.startsWith(`${editionDate}_`) &&
-							f.endsWith(".json"),
-					)
-					.sort(compareEnglishStrings);
-				if (files.length > 0) {
-					return join(editorialDir, files[files.length - 1]);
-				}
-			} catch {}
-			return "";
-		})(),
-	);
-
-	// Ensure we have valid objects with required arrays
-	factDossier = factDossier || {
-		candidates: [],
-		editionDate,
-		editionWindow: { start: "", end: "", timezone: "Europe/Amsterdam" },
-	};
-	editorialManifest = editorialManifest || {
-		stories: [],
-		candidates: [],
-		editionDate,
-	};
-
-	// Debug logging
-	console.log(
-		`[validatePublicationArtifacts] factDossier.candidates: ${factDossier.candidates?.length ?? "undefined"}`,
-	);
-	console.log(
-		`[validatePublicationArtifacts] editorialManifest.stories: ${editorialManifest.stories?.length ?? "undefined"}`,
-	);
-
-	// Read artifact content from file paths
-	const getContent = (artifact: any): string => {
-		if (!artifact) return "";
-		// If artifact has a path property, read from file
-		if (artifact.path && typeof artifact.path === "string") {
-			try {
-				return readFileSync(artifact.path, "utf-8");
-			} catch {
-				return "";
-			}
-		}
-		// If artifact is a string path, read from file
-		if (typeof artifact === "string") {
-			try {
-				return readFileSync(artifact, "utf-8");
-			} catch {
-				return "";
-			}
-		}
-		// If artifact has markdown/content property
-		return artifact.markdown || artifact.content || "";
-	};
-
-	const dutchNewsletter = getContent(
-		artifacts["newsletter-md"] || artifacts.newsletterMd,
-	);
-	const dutchListening = getContent(
-		artifacts["listening-nl-md"] || artifacts.listeningNlMd,
-	);
-	const englishArticles = getContent(
-		artifacts["english-articles"] || artifacts.englishArticles,
-	);
-	const englishListening = getContent(
-		artifacts["english-listening"] || artifacts.englishListening,
-	);
-
-	// Create minimal traceability objects
-	const emptyTraceability = {
-		segments: [],
-		claimCoverage: [],
-		sourceCoverage: [],
-		storyCoverage: [],
-	};
-
-	// Validate cross-language consistency
-	try {
-		const validation = await validateCrossLanguageConsistency(
-			{
-				dutchNewsletterMarkdown: dutchNewsletter,
-				dutchNewsletterArtifactId: "",
-				dutchNewsletterTraceability: emptyTraceability,
-				dutchListeningMarkdown: dutchListening,
-				dutchListeningArtifactId: "",
-				dutchListeningTraceability: emptyTraceability,
-				englishArticleMarkdown: englishArticles,
-				englishArticleArtifactId: "",
-				englishArticleTraceability: emptyTraceability,
-				englishListeningMarkdown: englishListening,
-				englishListeningArtifactId: "",
-				englishListeningTraceability: emptyTraceability,
-			},
-			factDossier,
-			editorialManifest,
-		);
-
-		return {
-			...validation,
-			validated: validation.overallStatus === "consistent",
-			validationTimestamp: new Date().toISOString(),
-		};
-	} catch (err) {
-		console.error(
-			"[validatePublicationArtifacts] Error in validateCrossLanguageConsistency:",
-			err,
-		);
-		throw err;
-	}
-}
+export { validatePublicationArtifacts } from "./validate-publication-artifacts.js";
 
 /**
  * Assemble Three Canonical Daily Publications (H01_ASSEMBLE_CANONICAL_DOCUMENTS).

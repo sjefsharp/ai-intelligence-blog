@@ -70,10 +70,10 @@ export interface AcceptanceEvaluationInput {
 	artifactHashes: Record<string, string>;
 
 	// References
-	factDossierId: string;
-	factDossierHash: string;
-	editorialManifestId: string;
-	editorialManifestHash: string;
+	factDossierId?: string;
+	factDossierHash?: string;
+	editorialManifestId?: string;
+	editorialManifestHash?: string;
 
 	// Human authorizations
 	humanAuthorizations: Array<{
@@ -127,6 +127,8 @@ export interface EvidenceIntegrityResult {
 }
 
 export interface HistoricalRegressionResult {
+	archiveUnavailable?: boolean;
+	residualUncertainty?: string;
 	comparisonCompleted: boolean;
 	historicalRecordsConsulted: boolean;
 	previouslyReportedIdentified: boolean;
@@ -328,14 +330,20 @@ export function evaluateAcceptance(input: AcceptanceEvaluationInput): {
 		gateResults,
 		evidenceReferences: aggregationInput.evidenceReferences,
 		artifactHashes,
-		factDossierReference: {
-			dossierId: factDossierId,
-			contentHash: factDossierHash,
-		},
-		editorialManifestReference: {
-			manifestId: editorialManifestId,
-			contentHash: editorialManifestHash,
-		},
+		factDossierReference:
+			factDossierId && factDossierHash
+				? {
+						dossierId: factDossierId,
+						contentHash: factDossierHash,
+					}
+				: undefined,
+		editorialManifestReference:
+			editorialManifestId && editorialManifestHash
+				? {
+						manifestId: editorialManifestId,
+						contentHash: editorialManifestHash,
+					}
+				: undefined,
 		criticalAndMajorDefects: [
 			...aggregationResult.criticalDefects,
 			...aggregationResult.majorDefects,
@@ -733,6 +741,20 @@ function evaluateHistoricalRegression(
 			],
 		};
 	}
+	if (
+		result.archiveUnavailable &&
+		result.residualUncertainty &&
+		result.catchUpHandlingExplicit &&
+		result.unresolvedLimitationsReported &&
+		result.blockingConditions.length === 0
+	) {
+		return {
+			...base,
+			status: "PASS",
+			residualUncertainty: result.residualUncertainty,
+			evidenceReferences: result.evidenceReferences,
+		};
+	}
 
 	const blockingConditions: string[] = [];
 	let status: AcceptanceGateStatus = "PASS";
@@ -799,6 +821,7 @@ function evaluateHistoricalRegression(
 		severity,
 		blockingConditions,
 		evidenceReferences: result.evidenceReferences,
+		residualUncertainty: result.residualUncertainty,
 	};
 }
 

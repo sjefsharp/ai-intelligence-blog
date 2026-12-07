@@ -14,26 +14,28 @@ export type { DiscoveryRing, RetrievalStatus } from "../collection/types.js";
 export const DISCOVERY_LEDGER_VERSION = "1.0.0";
 
 /** Source family classification for coverage analysis */
-export type SourceFamily =
-	| "benchmark-repositories"
-	| "conference-proceedings"
-	| "arxiv-categories"
-	| "cloud-provider-architecture"
-	| "cloud-provider-ai-ml"
-	| "major-ai-lab-blogs"
-	| "research-institutions"
-	| "advisory-organizations"
-	| "security-advisories"
-	| "coding-agent-vendor"
-	| "coding-agent-community"
-	| "ai-ide-releases"
-	| "aggregator-feeds"
-	| "independent-researchers"
-	| "developer-tools"
-	| "infrastructure-vendors"
-	| "standards-bodies"
-	| "regulatory-bodies"
-	| "academic-journals";
+export const SOURCE_FAMILIES = [
+	"benchmark-repositories",
+	"conference-proceedings",
+	"arxiv-categories",
+	"cloud-provider-architecture",
+	"cloud-provider-ai-ml",
+	"major-ai-lab-blogs",
+	"research-institutions",
+	"advisory-organizations",
+	"security-advisories",
+	"coding-agent-vendor",
+	"coding-agent-community",
+	"ai-ide-releases",
+	"aggregator-feeds",
+	"independent-researchers",
+	"developer-tools",
+	"infrastructure-vendors",
+	"standards-bodies",
+	"regulatory-bodies",
+	"academic-journals",
+] as const;
+export type SourceFamily = (typeof SOURCE_FAMILIES)[number];
 
 /** Criticality level for monitoring priority */
 export type CriticalityLevel =

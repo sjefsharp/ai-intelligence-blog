@@ -8,7 +8,12 @@ export * from "./schema.js";
 export * from "./evaluator.js";
 export * from "./audio-evaluator.js";
 
-import { evaluateListeningQuality } from "./evaluator.js";
+import {
+	evaluateListeningQuality,
+	persistEvaluationReport,
+} from "./evaluator.js";
+import { computeContentHash } from "../publication/metadata.js";
+import { PublicationMetadataSchema } from "../publication/schema.js";
 import { loadSharedEvaluationInputs } from "../evaluation-inputs.js";
 import {
 	loadListeningNarrative,
@@ -150,12 +155,15 @@ function coerceEvaluationOutput(obj: any): any {
  */
 export async function evaluateListeningQualityWrapper(
 	input: any,
-): Promise<any> {
+	{
+		outputDirectory = "data/quality/q1q10",
+	}: { outputDirectory?: string } = {},
+) {
 	const editionDate = input.editionDate;
 	const editionId = `edition_${editionDate}`;
 	const {
 		markdown: listeningNarrativeMarkdown,
-		artifactId: listeningNarrativeArtifactId,
+		artifactId: fallbackArtifactId,
 		traceability: listeningNarrativeTraceability,
 	} = loadListeningNarrative(input);
 
@@ -166,10 +174,28 @@ export async function evaluateListeningQualityWrapper(
 		buildArticleIdentities,
 	} = loadSharedEvaluationInputs(input, editionDate);
 
-	const publicationMetadata = loadListeningPublicationMetadata(
-		input,
-		listeningNarrativeArtifactId,
-	);
+	const listeningPath = input["listening-nl-md"];
+	const publicationMetadata =
+		typeof listeningPath === "string"
+			? PublicationMetadataSchema.parse(
+					JSON.parse(
+						readFileSync(`${listeningPath}.meta.json`, "utf8"),
+					),
+				)
+			: loadListeningPublicationMetadata(input, fallbackArtifactId);
+	if (
+		typeof listeningPath === "string" &&
+		(publicationMetadata.editionId !== editionId ||
+			publicationMetadata.editionDate !== editionDate ||
+			publicationMetadata.contentType !== "listening-narrative" ||
+			publicationMetadata.language !== "nl" ||
+			publicationMetadata.contentHash !==
+				computeContentHash(listeningNarrativeMarkdown))
+	)
+		throw new Error(
+			"Listening narrative does not match the edition and metadata hash",
+		);
+	const listeningNarrativeArtifactId = publicationMetadata.artifactId;
 	const articleIdentities = buildArticleIdentities();
 
 	// Call the actual evaluation function
@@ -187,22 +213,37 @@ export async function evaluateListeningQualityWrapper(
 		validationMode: input.validationMode || false,
 	});
 
-	// Coerce LLM output to match strict schemas
-	const coercedReport = coerceEvaluationOutput(report);
-
-	return coercedReport;
+	// Validation mode uses simulated model output and must not emit workflow evidence.
+	if (report.metadata.validationMode)
+		return { ...report, outputArtifacts: [] };
+	const path = await persistEvaluationReport(
+		editionDate,
+		report,
+		outputDirectory,
+	);
+	return {
+		...report,
+		outputArtifacts: [
+			{ artifactId: "q1q10-evaluation", path, required: true },
+		],
+	};
 }
 
 /**
  * Evaluate Audio A-G Holistic Listening Quality (F02_AUDIO_A_G_EVALUATION).
  * Entry point for workflow stage F02.
  */
-export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
+export async function evaluateAudioQualityWrapper(
+	input: any,
+	{
+		outputDirectory = "data/quality/audio-ag",
+	}: { outputDirectory?: string } = {},
+): Promise<any> {
 	const editionDate = input.editionDate;
 	const editionId = `edition_${editionDate}`;
 	const {
 		markdown: listeningNarrativeMarkdown,
-		artifactId: listeningNarrativeArtifactId,
+		artifactId: fallbackArtifactId,
 		traceability: listeningNarrativeTraceability,
 	} = loadListeningNarrative(input);
 
@@ -213,10 +254,28 @@ export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
 		buildArticleIdentities,
 	} = loadSharedEvaluationInputs(input, editionDate);
 
-	const publicationMetadata = loadListeningPublicationMetadata(
-		input,
-		listeningNarrativeArtifactId,
-	);
+	const listeningPath = input["listening-nl-md"];
+	const publicationMetadata =
+		typeof listeningPath === "string"
+			? PublicationMetadataSchema.parse(
+					JSON.parse(
+						readFileSync(`${listeningPath}.meta.json`, "utf8"),
+					),
+				)
+			: loadListeningPublicationMetadata(input, fallbackArtifactId);
+	if (
+		typeof listeningPath === "string" &&
+		(publicationMetadata.editionId !== editionId ||
+			publicationMetadata.editionDate !== editionDate ||
+			publicationMetadata.contentType !== "listening-narrative" ||
+			publicationMetadata.language !== "nl" ||
+			publicationMetadata.contentHash !==
+				computeContentHash(listeningNarrativeMarkdown))
+	)
+		throw new Error(
+			"Listening narrative does not match the edition and metadata hash",
+		);
+	const listeningNarrativeArtifactId = publicationMetadata.artifactId;
 	const articleIdentities = buildArticleIdentities();
 
 	// Load Q1-Q10 evaluation report if available
@@ -237,6 +296,22 @@ export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
 		) {
 			qEvaluationReport = qEvaluationReportArtifact;
 		}
+	}
+	if (
+		qEvaluationReport &&
+		(qEvaluationReport.editionDate !== editionDate ||
+			qEvaluationReport.editionId !== editionId ||
+			qEvaluationReport.listeningNarrativeArtifactId !==
+				listeningNarrativeArtifactId ||
+			qEvaluationReport.factDossierId !== factDossier.dossierId ||
+			qEvaluationReport.editorialSelectionManifestId !==
+				editorialManifest.manifestId ||
+			(qEvaluationReport.metadata?.validationMode &&
+				!input.validationMode))
+	) {
+		throw new Error(
+			"Q1–Q10 report does not match the current listening artifact and edition",
+		);
 	}
 
 	// Call the actual evaluation function
@@ -262,5 +337,18 @@ export async function evaluateAudioQualityWrapper(input: any): Promise<any> {
 		holisticAssessment: coerceEvaluationOutput(result.holisticAssessment),
 	};
 
-	return coercedResult;
+	if (coercedResult.evaluationReport.metadata.validationMode) {
+		return { ...coercedResult, outputArtifacts: [] };
+	}
+	const path = await persistEvaluationReport(
+		editionDate,
+		coercedResult.evaluationReport,
+		outputDirectory,
+	);
+	return {
+		...coercedResult,
+		outputArtifacts: [
+			{ artifactId: "audio-ag-evaluation", path, required: true },
+		],
+	};
 }

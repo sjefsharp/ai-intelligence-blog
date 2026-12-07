@@ -10,11 +10,18 @@ import type {
 	SourceConfig,
 	RetrievalResult,
 	RetrievalCheckpoint,
+	RetrievalContext,
 	RetrievalError,
 	CollectedItem,
 	ValidationResult,
 	AdapterMetadata,
 } from "../types.js";
+import {
+	collectCopilotReleases,
+	CopilotReleaseEvidenceError,
+	CopilotReleaseHttpError,
+	copilotReleaseSourceId,
+} from "./copilot-release-web.js";
 
 interface GitHubRelease {
 	id: number;
@@ -70,10 +77,22 @@ export class GitHubAdapter implements SourceAdapter {
 	}
 
 	canHandle(config: SourceConfig): boolean {
-		return config.type === "github" && !!config.repo;
+		return (
+			config.type === "github" &&
+			(!!config.repo || config.sourceId === copilotReleaseSourceId)
+		);
 	}
 
 	async validate(config: SourceConfig): Promise<ValidationResult> {
+		if (config.sourceId === copilotReleaseSourceId) {
+			const result = await this.retrieve(config);
+			return {
+				accessible: result.status === "CHECKED_FOUND",
+				statusCode: result.errors[0]?.statusCode,
+				sampleItemCount: result.items.length,
+				errors: result.errors.length ? result.errors : undefined,
+			};
+		}
 		if (!config.repo) {
 			return {
 				accessible: false,
@@ -132,41 +151,66 @@ export class GitHubAdapter implements SourceAdapter {
 	async retrieve(
 		config: SourceConfig,
 		checkpoint?: RetrievalCheckpoint,
+		context?: RetrievalContext,
 	): Promise<RetrievalResult> {
 		const startedAt = new Date().toISOString();
 		const errors: RetrievalError[] = [];
 		const allItems: CollectedItem[] = [];
 
 		try {
-			// Fetch releases
-			const releasesResult = await this.fetchReleases(config, checkpoint);
-			allItems.push(...releasesResult.items);
-			errors.push(...releasesResult.errors);
-
-			// Fetch recent commits (if no checkpoint or forced)
-			if (!checkpoint || checkpoint.itemsProcessed === 0) {
-				const commitsResult = await this.fetchCommits(
+			if (config.sourceId === copilotReleaseSourceId) {
+				const releases = await collectCopilotReleases(
+					config,
+					context?.editionDate,
+				);
+				// An edition rerun must recheck the same window, even with a newer checkpoint.
+				const cutoff = context?.editionDate
+					? NaN
+					: Date.parse(checkpoint?.lastProcessedAt ?? "");
+				allItems.push(
+					...releases.filter(
+						({ publishedAt }) =>
+							!Number.isFinite(cutoff) ||
+							Date.parse(publishedAt ?? "") > cutoff,
+					),
+				);
+			} else {
+				// Fetch releases
+				const releasesResult = await this.fetchReleases(
 					config,
 					checkpoint,
 				);
-				allItems.push(...commitsResult.items);
-				errors.push(...commitsResult.errors);
-			}
+				allItems.push(...releasesResult.items);
+				errors.push(...releasesResult.errors);
 
-			// Fetch recent issues/discussions (if configured)
-			if (config.parseOptions?.includeIssues) {
-				const issuesResult = await this.fetchIssues(config, checkpoint);
-				allItems.push(...issuesResult.items);
-				errors.push(...issuesResult.errors);
-			}
+				// Fetch recent commits (if no checkpoint or forced)
+				if (!checkpoint || checkpoint.itemsProcessed === 0) {
+					const commitsResult = await this.fetchCommits(
+						config,
+						checkpoint,
+					);
+					allItems.push(...commitsResult.items);
+					errors.push(...commitsResult.errors);
+				}
 
-			if (config.parseOptions?.includeDiscussions) {
-				const discussionsResult = await this.fetchDiscussions(
-					config,
-					checkpoint,
-				);
-				allItems.push(...discussionsResult.items);
-				errors.push(...discussionsResult.errors);
+				// Fetch recent issues/discussions (if configured)
+				if (config.parseOptions?.includeIssues) {
+					const issuesResult = await this.fetchIssues(
+						config,
+						checkpoint,
+					);
+					allItems.push(...issuesResult.items);
+					errors.push(...issuesResult.errors);
+				}
+
+				if (config.parseOptions?.includeDiscussions) {
+					const discussionsResult = await this.fetchDiscussions(
+						config,
+						checkpoint,
+					);
+					allItems.push(...discussionsResult.items);
+					errors.push(...discussionsResult.errors);
+				}
 			}
 
 			// Sort by published date descending
@@ -213,9 +257,24 @@ export class GitHubAdapter implements SourceAdapter {
 							error instanceof Error
 								? error.message
 								: "Unknown error",
-						url: config.url,
+						url:
+							error instanceof CopilotReleaseHttpError
+								? error.url
+								: config.url,
+						statusCode:
+							error instanceof CopilotReleaseHttpError
+								? error.status
+								: undefined,
 						timestamp: new Date().toISOString(),
-						retryable: true,
+						retryable:
+							error instanceof CopilotReleaseHttpError
+								? error.status === 408 ||
+									error.status === 429 ||
+									error.status >= 500
+								: !(
+										error instanceof
+										CopilotReleaseEvidenceError
+									),
 					},
 				],
 				metadata: {
@@ -678,12 +737,34 @@ export class GitHubAdapter implements SourceAdapter {
 			Object.assign(headers, config.headers);
 		}
 
-		return await fetch(`${this.baseUrl}/${endpoint}`, {
+		const response = await fetch(`${this.baseUrl}/${endpoint}`, {
 			method: "GET",
 			headers,
 			signal: AbortSignal.timeout(config.timeoutMs || 30000),
 			redirect: "follow",
 		});
+		if (!response.ok) {
+			const [path, query] = endpoint.split("?");
+			const numericHeader = (name: string) => {
+				const value = response.headers.get(name);
+				return value && /^\d+$/.test(value) ? value : null;
+			};
+			// Report the response before collection retries summarize the error.
+			console.warn(
+				`[github] REST request failed ${JSON.stringify({
+					sourceId: config.sourceId,
+					operation: path.split("/")[3] ?? "repository",
+					page: new URLSearchParams(query).get("page"),
+					status: response.status,
+					authorizationHeaderPresent: new Headers(headers).has(
+						"authorization",
+					),
+					rateLimitRemaining: numericHeader("x-ratelimit-remaining"),
+					retryAfterSeconds: numericHeader("retry-after"),
+				})}`,
+			);
+		}
+		return response;
 	}
 
 	private async graphql(

@@ -241,11 +241,16 @@ export interface SourceAdapter {
 	retrieve(
 		config: SourceConfig,
 		checkpoint?: RetrievalCheckpoint,
+		context?: RetrievalContext,
 	): Promise<RetrievalResult>;
 	/** Validate source accessibility */
 	validate(config: SourceConfig): Promise<ValidationResult>;
 	/** Get adapter metadata */
 	getMetadata(): AdapterMetadata;
+}
+
+export interface RetrievalContext {
+	editionDate?: string;
 }
 
 /**

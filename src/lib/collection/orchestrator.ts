@@ -279,6 +279,7 @@ export class CollectionOrchestrator {
 					adapter,
 					source,
 					shouldFullRefresh ? undefined : checkpoint,
+					{ editionDate: job.editionDate },
 				);
 
 				// Record in discovery ledger
@@ -456,7 +457,8 @@ export class CollectionOrchestrator {
 	private async retrieveWithRetry(
 		adapter: SourceAdapter,
 		config: SourceConfig,
-		checkpoint?: RetrievalCheckpoint,
+		checkpoint: RetrievalCheckpoint | undefined,
+		context: { editionDate?: string },
 	): Promise<RetrievalResult> {
 		const retryConfig = config.retry || {
 			maxAttempts: 3,
@@ -471,7 +473,11 @@ export class CollectionOrchestrator {
 
 		for (let attempt = 1; attempt <= retryConfig.maxAttempts; attempt++) {
 			try {
-				const result = await adapter.retrieve(config, checkpoint);
+				const result = await adapter.retrieve(
+					config,
+					checkpoint,
+					context,
+				);
 				if (
 					result.status !== "ERROR" ||
 					!result.errors.some((e) => e.retryable)

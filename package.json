@@ -61,7 +61,7 @@
     "@eslint/js": "^10.0.1",
     "@gitmoji/commit-types": "^1.1.5",
     "@gitmoji/parser-opts": "^1.4.0",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@vitest/coverage-v8": "^5.1.1",
     "ajv": "^8.20.0",
     "astro-eslint-parser": "^3.2.0",

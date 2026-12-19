@@ -27,8 +27,8 @@ This publication delivers **architectural intelligence** for AI-intensive system
 
 ### 1.4 Publication Cadence
 
-- **Daily brief:** 06:00 UTC — 3–5 items, ~5 min read
-- **Weekly deep-dive:** Thursday 06:00 UTC — 1 architectural essay, ~15–25 min read
+- **Daily brief:** 05:00 Europe/Amsterdam — 3–5 items, ~5 min read
+- **Weekly deep-dive:** Thursday 05:00 Europe/Amsterdam — 1 architectural essay, ~15–25 min read
 - **Monthly pattern catalog:** First Thursday — reusable patterns with code
 - **Ad-hoc ADR:** When a material architectural decision warrants documentation
 
